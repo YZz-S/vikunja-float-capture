@@ -1,0 +1,169 @@
+package io.github.yzzs.vikunjafloat;
+
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/** Minimal Vikunja REST client (API token auth). */
+final class Api {
+    interface Cb<T> {
+        void ok(T data);
+
+        void fail(String err);
+    }
+
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    static String base(String server) {
+        String s = server == null ? "" : server.trim();
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        if (s.isEmpty()) {
+            s = "https://your-vikunja.example";
+        }
+        return s;
+    }
+
+    // Returns {httpCode, body}
+    private static String[] call(String method, String url, String token, String body) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setRequestMethod(method);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(25000);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            c.setRequestProperty("Accept", "application/json");
+            if (body != null) {
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setDoOutput(true);
+                OutputStream os = c.getOutputStream();
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+                os.close();
+            }
+            int code = c.getResponseCode();
+            InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            String resp = is == null ? "" : readAll(is);
+            return new String[]{String.valueOf(code), resp};
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = is.read(buf)) > 0) {
+            bos.write(buf, 0, n);
+        }
+        is.close();
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static String abbrev(String s) {
+        if (s == null) {
+            return "";
+        }
+        s = s.trim();
+        return s.length() > 160 ? s.substring(0, 160) + "…" : s;
+    }
+
+    static void createTask(final String server, final String token, final long projectId,
+                           final String title, final int priority, final Cb<Long> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("title", title);
+                    if (priority > 0) {
+                        payload.put("priority", priority);
+                    }
+                    String url = base(server) + "/api/v1/projects/" + projectId + "/tasks";
+                    String[] r = call("POST", url, token, payload.toString());
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200 || code == 201) {
+                        long id = -1;
+                        try {
+                            id = new JSONObject(r[1]).optLong("id", -1);
+                        } catch (Exception ignored) {
+                        }
+                        final long fid = id;
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(fid);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    static void listProjects(final String server, final String token, final Cb<JSONArray> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String url = base(server) + "/api/v1/projects?per_page=200";
+                    String[] r = call("GET", url, token, null);
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        JSONArray arr = new JSONArray(r[1]);
+                        JSONArray out = new JSONArray();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject p = arr.optJSONObject(i);
+                            if (p == null || p.optBoolean("is_archived", false)) {
+                                continue;
+                            }
+                            JSONObject o = new JSONObject();
+                            o.put("id", p.optLong("id"));
+                            o.put("title", p.optString("title"));
+                            out.put(o);
+                        }
+                        final JSONArray fout = out;
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(fout);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+}
