@@ -1,8 +1,10 @@
 # Vikunja 速记 · 安卓全局悬浮窗快速加待办
 
-给 Vikunja 安卓生态加一个**全局悬浮球**：在任何 App 里都能点一下，弹出单行输入框，点「添加」直接把待办写进 Vikunja（服务器/项目/API Token 在 App 里填）。
+> 非官方项目，与 Vikunja 官方无关。「Vikunja」名称/商标归其作者所有。
 
-官方 Vikunja App（`io.vikunja.app`，Flutter）只有桌面小组件（Tasks / Quick Add）和长按图标「New task」应用快捷方式，**没有系统级悬浮窗**；fork 官方仓库代价大（Flutter + 原生 overlay + 换签名会丢 Play 自动更新）。所以做成一个**独立的小伴生 App**（纯 Java、无 AndroidX、~29KB APK），官方 App 照常使用，两边共用同一个 Vikunja 账号数据。仓库：`~/Code/GitHub/vikunja-float-capture`。
+给 Vikunja 安卓生态加一个**全局悬浮球**：在任何 App 里都能点一下，弹出单行输入框，点「添加」直接把待办写进 Vikunja（服务器/项目/API Token 在 App 里填，默认走 API Token）。
+
+官方 Vikunja App（`io.vikunja.app`，Flutter）只有桌面小组件（Tasks / Quick Add）和长按图标「New task」应用快捷方式，**没有系统级悬浮窗**；fork 官方仓库代价大（Flutter + 原生 overlay + 换签名会丢 Play 自动更新）。所以做成一个**独立的小伴生 App**（纯 Java、无 AndroidX、~29KB APK），官方 App 照常使用，两边共用同一个 Vikunja 账号数据。仓库：`vikunja-float-capture`。
 
 ## 功能
 
@@ -22,18 +24,19 @@
 不依赖 Gradle / Android Studio，直接用 SDK 命令行工具：
 
 ```bash
-export ANDROID_SDK=~/Library/Android/sdk          # 需 platforms;android-36 + build-tools;36.0.0
-export JAVA_HOME=$(/usr/libexec/java_home -v 17)  # JDK 17
-VERSION_CODE=4 ./scripts/build.sh                  # 产出 build/vikunja-float.apk（debug 签名，key 在 ./debug.keystore）
+export ANDROID_SDK=/path/to/sdk                   # 需 platforms;android-36 + build-tools;36.0.0
+export JAVA_HOME=/path/to/jdk17                   # JDK 17
+./scripts/build.sh                                 # 产出 build/vikunja-float.apk（debug 签名，key 在 ./debug.keystore，已 gitignore）
 ```
 
-本机工具链临时在 `/path/to/sdk`，platform 的 `android.jar` 在 `/path/to/android.jar`（用 `ANDROID_JAR=` 覆盖）。
+如果 `platforms/android-36/android.jar` 不在默认位置，用 `ANDROID_JAR=/path/to/android.jar` 覆盖；`VERSION_CODE=12 VERSION_NAME=1.12` 可临时提升版本号（默认 11 / 1.11）。
 
 ## 安装 / 首次配置
 
 ```bash
-mkdir -p ~/.config/vikunja-float && printf '%s' 'tk_xxx' > ~/.config/vikunja-float/token && chmod 600 ~/.config/vikunja-float/token
-./scripts/install.sh   # adb install -r + appops 授权 + am start 注入 server/token/project
+mkdir -p ~/.config/vikunja-float && printf '%s' '<你的 API Token>' > ~/.config/vikunja-float/token && chmod 600 ~/.config/vikunja-float/token
+SERVER=https://your-vikunja.example PROJECT=1 ./scripts/install.sh
+# 或直接 adb 安装后，在 App 设置页里填 服务器地址 / API Token / 项目
 ```
 
 手动/升级（MIUI 上 `adb install` 会报 `INSTALL_FAILED_USER_RESTRICTED`，走文件安装器可绕过）：
@@ -43,18 +46,18 @@ adb push build/vikunja-float.apk /sdcard/Download/vikunja-float.apk
 adb shell am start -a android.intent.action.VIEW -t application/vnd.android.package-archive -d file:///sdcard/Download/vikunja-float.apk
 # 等 MIUI 安装器出现 → 确认安装完成
 adb shell appops set io.github.yzzs.vikunjafloat SYSTEM_ALERT_WINDOW allow
-adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server https://your-vikunja.example --es token <tk_...> --ei project 1
+adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server https://your-vikunja.example --es token <你的 API Token> --ei project 1
 ```
 
-设置页把「默认项目」选成「默认项目」（项目 ID），点「开启悬浮球」。小米/HyperOS 还需要：
+在 App 的「默认项目」里选你的项目（或手填项目 ID），然后点「开启悬浮球」。小米/HyperOS 还需要：
 - 应用信息 → 其他权限 → **显示在其他应用上层**：允许（`appops set ... SYSTEM_ALERT_WINDOW allow` 也可直接授）
 - 应用信息 → **自启动**：打开；省电策略 → 无限制（否则后台会回收悬浮球服务）
 
 ## Vikunja 接口要点（v2.9.1 实测）
 
-- 认证：`Authorization: Bearer tk_…`。服务器开了 TOTP，REST 登录要验证码，所以直接在 `api_tokens` 表里插了一条（备注名自定，权限按需）。新算法校验：`token_sha256 = sha256("tk_" + 40 hex)`；老 token 首用自动回填。
+- 认证：`Authorization: Bearer <API Token>`。在 Vikunja 网页版「设置 → API Tokens」新建一个 token 即可（用户名密码 REST 登录要走 TOTP 验证码，直接用 token 最省事）；自建实例也可以直接在 sqlite 的 `api_tokens` 表插一行（新算法校验：`token_sha256 = sha256("tk_" + 40 hex)`，老 token 首用自动回填）。
 - 任务创建：`PUT /api/v1/projects/{id}/tasks`（**PUT，不是 POST**；POST 会 405） body `{"title":"…","priority":1..5}`。
-- 项目列表：`GET /api/v1/projects?per_page=200` 只返回 50 来个（缺 Inbox=1 等），但 `GET /api/v1/projects/{id}` 单查正常（200）→ App 的做法：配置里的默认项目如果不在列表中，单独 `getProject` 拉一次 title 再塞进下拉框；也可手填项目 ID。
+- 项目列表：`GET /api/v1/projects?per_page=200` 只返回 50 来个（Inbox=1 等项目可能缺失），但 `GET /api/v1/projects/{id}` 单查正常（200）→ App 的做法：配置里的默认项目如果不在列表中，单独 `getProject` 拉一次 title 再塞进下拉框；也可手填项目 ID。
 - 删除测试任务：`DELETE /api/v1/tasks/{id}`。
 - 未完成待办列表：`GET /api/v1/tasks?filter=<project_id = <id> && done = false>&per_page=50&sort_by=created&order_by=desc` → 200 任务数组（字段 `id/title/due_date/priority/done`）。
 - 标完成：`POST /api/v1/tasks/{id}` body `{"done":true}` → 200（`done_at` 被填）。
@@ -63,16 +66,16 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 - 子任务：`PUT /api/v1/tasks/{parentId}/relations` body `{"relation_kind":"subtask","other_task_id":<childId>}` → 201；`GET /tasks/{parent}` 的 `related_tasks.subtask` 列出子任务，子任务侧 `related_tasks.parenttask` 反向可见。
 - 以上字段可以一起塞在 `PUT /projects/{id}/tasks` 的建任务 body 里（实测 priority/due_date/reminders/repeat_after/repeat_mode 同时生效）。
 
-## 实测记录（2026-12-31，小米 17 Max HyperOS 3 / Android 17，1200×2608，density 480）
+## 实测记录（2026-12-31，小米 HyperOS 3 / Android 17，1200×2608，density 480）
 
 - 悬浮球默认位置：`x=width-dp(56)-dp(8)`、`y=420px`；实际 frame 带状态栏偏移（`frame=[1008,564][1176,732]`，点中心约 `(1092,648)`）
-- 点球 → overlay 面板出现（白色圆角，`→ 默认项目 · 回车保存` + 取消/添加）→ **HyperOS 上 overlay 窗口能正常弹输入法** ✔
-- 输入文字 → 点「添加」→ `PUT` 成功 → Toast「已添加：… → 默认项目」→ 面板关闭；Vikunja 项目 查出新任务（测试用的 2979/2980 已软删）✔
-- v5/v6 新功能实测（12:28-12:45）：面板「列表」→ 列表窗口 `[0,408][1200,1545]`，标题「默认项目」、显示「未完成 50 条」，首行是测试任务 `float list probe`，还带 `!3` 优先级角标；点 ○ → `tasks.done=1`、`done_at` 填上，计数变 49 条 ✔；拖到右缘 → 窗口变 `(1134,422)(66x168)`、alpha 0.45 小把手 ✔；单击把手 → 输入面板照常弹出 ✔；长按 700ms → 回 `(1008,422)(168x168)` 完整球 ✔（`input swipe 1167 650 → 700 900` 会触发系统返回手势、直接回桌面，所以展开只能靠长按）。
+- 点球 → overlay 面板出现（白色圆角，`→ <项目名> · 回车保存` + 取消/添加）→ **HyperOS 上 overlay 窗口能正常弹输入法** ✔
+- 输入文字 → 点「添加」→ `PUT` 成功 → Toast「已添加：… → <项目名>」→ 面板关闭；Vikunja 项目里查出新任务 ✔
+- v5/v6 新功能实测（12:28-12:45）：面板「列表」→ 列表窗口 `[0,408][1200,1545]`，标题「<项目名>」、显示「未完成 N 条」，首行是测试任务 `float list probe`，还带 `!3` 优先级角标；点 ○ → `tasks.done=1`、`done_at` 填上，计数减 1 ✔；拖到右缘 → 窗口变 `(1134,422)(66x168)`、alpha 0.45 小把手 ✔；单击把手 → 输入面板照常弹出 ✔；长按 700ms → 回 `(1008,422)(168x168)` 完整球 ✔（`input swipe 1167 650 → 700 900` 会触发系统返回手势、直接回桌面，所以展开只能靠长按）。
 - v7（12:47）：贴边把手改为 16dp×52dp 玻璃感圆角矩形（窗口 `(1152,422)(48x156)`，看截图确认：淡灰透明填充 + 细白描边 + 一枚 30% 白 `›` 箭头，无紫底无阴影），比 v6 的紫色胶囊低调很多 ✔
 - v8/v9（13:05-13:23）：贴边条再收窄到 10dp×48dp（窗口 `(1170,422)(30x144)`）✔；面板胶囊实测：点「优先级」→低、点「到期」→今天/明天 09:00、点「提醒」→到期时、点「重复」→每天，提交后 DB：`priority=1, due_date=2027-01-01 01:00 UTC(=明天09:00), repeat_after=86400, repeat_mode=0`，`task_reminders` 有 `relative_to=due_date, relative_period=0` 行 ✔；「列表」首行点「＋子」→ 胶囊变 `↳ 子任务 · v8optpro…` → 添加后 `task_relations` 出现 `subtask(2987→2988)` + 反向 `parenttask(2988→2987)` ✔；深色模式：`cmd uimode night yes` 后像素采样 `app_bg=#111014 / card=#1C1B21 / input=#2A2833`，`night no` 后 `#FAF7F2` ✔；截图观感：三张圆角卡 + 胶囊按钮，暗紫高亮可读（小瑕疵：下拉框补了 ▾ 在 input 同款底上、标题上边距加到 32dp）。
-- 测试产物清理：临时任务 2979/2980/2984/2985/2986/2987/2988 均已 `DELETE /tasks/{id}` 软删。
-- 踩坑：① 中文输入法还在拼音 composing 时点「添加」，`getText()` 可能为空/带组合态，先选词上屏再点「添加」；② `adb shell input text` 注入的中文路径会带 `————` 前缀（adb 注入拼音组合残留），真实手输没这个问题；③ `etToken.setSingleLine(true)` 会覆盖密码 transformation，mask 要放在 setSingleLine/setText 之后；④ `am start --ei project 1` 是 int extra，手机会 `getLongExtra` 读不到（代码里加了 getIntExtra 兜底）；⑤ MIUI 走「文件安装器」升级时可能弹「是否允许 Shell 安装应用？」（勾了「记住我的选择」+ 允许）→ 再弹「未查询到 ICP 备案」→ 点「继续安装」才完成；之后有时自动装完、有时要手动点；⑥ 胶囊文字变长会撑宽 → 同一行后续胶囊位置会挪，自动化点击前要先重新 dump 坐标；⑦ 切换系统夜间模式时已 inflate 的 overlay 不会自动换色（重启面板/服务后生效）。
+- 测试产物清理：测试任务均已 `DELETE /tasks/{id}` 软删。
+- 踩坑：① 中文输入法还在拼音 composing 时点「添加」，`getText()` 可能为空/带组合态，先选词上屏再点「添加」；② `adb shell input text` 注入的中文路径会带 `————` 前缀（adb 注入拼音组合残留），真实手输没这个问题；③ `etToken.setSingleLine(true)` 会覆盖密码 transformation，mask 要放在 setSingleLine/setText 之后；④ `am start --ei project <id>` 是 int extra，手机会 `getLongExtra` 读不到（代码里加了 getIntExtra 兜底）；⑤ MIUI 走「文件安装器」升级时可能弹「是否允许 Shell 安装应用？」（勾了「记住我的选择」+ 允许）→ 再弹「未查询到 ICP 备案」→ 点「继续安装」才完成；之后有时自动装完、有时要手动点；⑥ 胶囊文字变长会撑宽 → 同一行后续胶囊位置会挪，自动化点击前要先重新 dump 坐标；⑦ 切换系统夜间模式时已 inflate 的 overlay 不会自动换色（重启面板/服务后生效）。
 
 ## 代码结构
 
@@ -80,10 +83,13 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 app/src/main/
   AndroidManifest.xml
   java/top/yzzs/vikunjafloat/
-    MainActivity.java   # 设置页（三张圆角卡片 + 颜色取 @color，随系统 night 自动深/浅）
-    FloatService.java   # 前台服务 + 悬浮球（拖动/贴边细条/长按展开）+ 输入面板(5 胶囊) + 待办列表面板(＋子)
-    Api.java            # HttpURLConnection：createTask(PUT, due/reminders/repeat) / addSubtask / listTasks / setTaskDone / listProjects / getProject
-    Prefs.java          # SharedPreferences
+    MainActivity.java   # 主界面：待办列表 + 任务详情(改标题/优先级/日期时间/提醒/重复/完成) + 外观/连接/项目/悬浮球/后台巡检设置
+    FloatService.java   # 前台服务 + 悬浮球（拖动/贴边细条/长按展开）+ 输入面板（优先级 / 提醒 两个胶囊）
+    Api.java            # HttpURLConnection：createTask(PUT) / updateTask / addSubtask / listTasks / listTasksBlocking / setTaskDone / listProjects / getProject
+    Prefs.java          # SharedPreferences（含 themeMode / accentIndex / dailyTime / notified）
+    Ui.java             # 深浅色 override + 6 色强调色
+    Watcher.java        # 后台巡检：到点提醒 + 每日汇总通知
+    CheckReceiver.java  # AlarmManager 回调 + BOOT_COMPLETED 重臂
   res/layout/{overlay_panel,overlay_list,spinner_item,spinner_dropdown_item}.xml
   res/drawable/{bubble_bg,dock_bg,panel_bg,chip_bg,input_bg,btn_primary,ic_launcher,ic_stat}.xml
   res/values/colors.xml + res/values-night/colors.xml   # 浅色/深色两套配色

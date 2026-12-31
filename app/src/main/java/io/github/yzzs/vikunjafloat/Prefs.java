@@ -12,7 +12,7 @@ final class Prefs {
     }
 
     String server() {
-        return sp.getString("server", "https://your-vikunja.example");
+        return sp.getString("server", "");
     }
 
     String token() {

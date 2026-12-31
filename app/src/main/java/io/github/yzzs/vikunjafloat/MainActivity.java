@@ -394,6 +394,7 @@ public class MainActivity extends Activity {
         LinearLayout c1 = card();
         c1.addView(label("服务器地址"));
         etServer = input(prefs.server(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false);
+        etServer.setHint("https://your-vikunja.example");
         c1.addView(etServer);
         c1.addView(label("API Token"));
         etToken = input(prefs.token(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
@@ -544,6 +545,10 @@ public class MainActivity extends Activity {
 
     private void loadTasks() {
         if (taskSub == null) {
+            return;
+        }
+        if (prefs.server().isEmpty()) {
+            taskSub.setText("填好服务器地址和 API Token 后点 ⟳ 加载");
             return;
         }
         if (prefs.token().length() <= 8) {
@@ -979,6 +984,12 @@ public class MainActivity extends Activity {
     }
 
     private void loadProjects() {
+        if (prefs.server().isEmpty() || prefs.token().isEmpty()) {
+            if (tvStatus != null) {
+                tvStatus.setText("请先填服务器地址和 API Token");
+            }
+            return;
+        }
         if (tvStatus != null) {
             tvStatus.setText("连接中…");
         }

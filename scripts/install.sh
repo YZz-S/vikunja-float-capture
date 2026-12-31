@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEV="${ADB_SERIAL:-$(adb devices | awk 'NR>1 && $2=="device" {print $1; exit}')}"
 APK="$ROOT/build/vikunja-float.apk"
 TOKEN_FILE="${VIKUNJA_TOKEN_FILE:-$HOME/.config/vikunja-float/token}"
-SERVER="${SERVER:-https://your-vikunja.example}"
+SERVER="${SERVER:?set SERVER=https://your-vikunja.example}"
 PROJECT="${PROJECT:-1}"
 
 if [ -z "$DEV" ]; then echo "No adb device connected"; exit 1; fi

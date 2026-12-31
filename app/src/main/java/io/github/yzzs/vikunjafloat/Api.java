@@ -29,9 +29,6 @@ final class Api {
         while (s.endsWith("/")) {
             s = s.substring(0, s.length() - 1);
         }
-        if (s.isEmpty()) {
-            s = "https://your-vikunja.example";
-        }
         return s;
     }
 
