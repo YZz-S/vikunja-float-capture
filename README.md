@@ -9,7 +9,10 @@
 - 悬浮球（`TYPE_APPLICATION_OVERLAY`）常驻其他应用之上，可拖动，位置会记住
 - 点悬浮球 → 顶部弹出单行输入面板（自动弹键盘，不切换 App）→ 点「添加」（或输入法完成键）→ `PUT /api/v1/projects/{id}/tasks` 写入
 - 面板里点「列表」→ 弹出默认项目的**未完成待办**（`GET /api/v1/tasks?filter=project_id = <id> && done = false`），点前面的 ○ 直接标完成（`POST /api/v1/tasks/{id} {"done":true}`），可 ⟳ 刷新
-- **靠边隐藏**：把球拖到屏幕左右边缘松手 → 自动吸附收起成 16dp×52dp 的半透明磨砂圆角矩形把手（`dock_bg.xml`：#14000000 填充 + 1dp #33FFFFFF 描边 + 30% 白 `›`/`‹` 箭头，无阴影、无紫底）；单击把手 → 快速添加面板；**长按把手 → 展开回完整悬浮球**（从把手往屏内拖也能展开，但小米的边缘「返回」手势会抢走，所以用长按）
+- **靠边隐藏**：把球拖到屏幕左右边缘松手 → 自动吸附收起成 10dp×48dp 的细磨砂圆角竖条（`dock_bg.xml`：#14000000 填充 + 1dp #33FFFFFF 描边 + #66FFFFFF 的 `›`/`‹` 箭头 11sp，无阴影、无紫底）；单击 → 快速添加面板；**长按 → 展开回完整悬浮球**（从把手往屏内拖也能展开，但小米的边缘「返回」手势会抢走，所以用长按）
+- **选项胶囊**（输入面板下排，点一下循环切换 / 再点循环回来）：优先级（无/低/中/高/紧急/立刻 → priority 1..5）、到期（无/今天 21:00/明天 09:00/后天 09:00/7天后 09:00 → `due_date`）、提醒（无/到期时/提前10分钟/提前1小时/提前1天 → `reminders[{relative_to:due_date, relative_period}]`，选了提醒但没约定到期会自动补「今天 21:00」）、重复（无/每天/每周/每月 → `repeat_after` + `repeat_mode`（0 / 0 / 0 / 1））、子任务（`↳ 子任务·<父>`，点一下可取消挂靠）
+- **子任务**：在「列表」里点某一行右侧的 **＋子** → 回到输入面板并带上 `↳ 子任务 · <父任务>` → 点「添加」= 先建任务再 `PUT /tasks/{parent}/relations {relation_kind:subtask, other_task_id:child}`（实测 201，反向会生成 parenttask 关系）
+- **深色模式**：颜色全走 `res/values/colors.xml` + `res/values-night/colors.xml`，自动跟随系统夜间模式；设置页改成 3 张圆角卡片（连接 / 默认项目 / 悬浮球），输入框、按钮、胶囊统一圆角
 - 输入里写 `!1`~`!5` 会带上优先级（如 `修路由器 !3`）
 - 设置页：服务器地址、API Token（掩码显示）、默认项目（下拉 + 可手填项目 ID）、开关悬浮球
 - 前台服务 + 常驻通知（Android 14+ `specialUse` FGS 类型）；重开 App 时若之前开着球会自动拉起（`bubbleWanted`）
@@ -55,6 +58,10 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 - 删除测试任务：`DELETE /api/v1/tasks/{id}`。
 - 未完成待办列表：`GET /api/v1/tasks?filter=<project_id = <id> && done = false>&per_page=50&sort_by=created&order_by=desc` → 200 任务数组（字段 `id/title/due_date/priority/done`）。
 - 标完成：`POST /api/v1/tasks/{id}` body `{"done":true}` → 200（`done_at` 被填）。
+- 提醒：建任务 body 里放 `reminders: [{"relative_to":"due_date","relative_period":-3600}]`（秒，负数=提前，0=到期时；相对 `due_date`/`start_date`/`end_date`）→ 返回里自动算出 `reminder` 绝对时间。
+- 重复：`repeat_after`（秒）+ `repeat_mode`（0=按 repeat_after 顺延，1=每月固定日，2=从当前日期起）。
+- 子任务：`PUT /api/v1/tasks/{parentId}/relations` body `{"relation_kind":"subtask","other_task_id":<childId>}` → 201；`GET /tasks/{parent}` 的 `related_tasks.subtask` 列出子任务，子任务侧 `related_tasks.parenttask` 反向可见。
+- 以上字段可以一起塞在 `PUT /projects/{id}/tasks` 的建任务 body 里（实测 priority/due_date/reminders/repeat_after/repeat_mode 同时生效）。
 
 ## 实测记录（2026-12-31，小米 17 Max HyperOS 3 / Android 17，1200×2608，density 480）
 
@@ -63,7 +70,9 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 - 输入文字 → 点「添加」→ `PUT` 成功 → Toast「已添加：… → 默认项目」→ 面板关闭；Vikunja 项目 查出新任务（测试用的 2979/2980 已软删）✔
 - v5/v6 新功能实测（12:28-12:45）：面板「列表」→ 列表窗口 `[0,408][1200,1545]`，标题「默认项目」、显示「未完成 50 条」，首行是测试任务 `float list probe`，还带 `!3` 优先级角标；点 ○ → `tasks.done=1`、`done_at` 填上，计数变 49 条 ✔；拖到右缘 → 窗口变 `(1134,422)(66x168)`、alpha 0.45 小把手 ✔；单击把手 → 输入面板照常弹出 ✔；长按 700ms → 回 `(1008,422)(168x168)` 完整球 ✔（`input swipe 1167 650 → 700 900` 会触发系统返回手势、直接回桌面，所以展开只能靠长按）。
 - v7（12:47）：贴边把手改为 16dp×52dp 玻璃感圆角矩形（窗口 `(1152,422)(48x156)`，看截图确认：淡灰透明填充 + 细白描边 + 一枚 30% 白 `›` 箭头，无紫底无阴影），比 v6 的紫色胶囊低调很多 ✔
-- 踩坑：① 中文输入法还在拼音 composing 时点「添加」，`getText()` 可能为空/带组合态，先选词上屏再点「添加」；② `adb shell input text` 注入的中文路径会带 `————` 前缀（adb 注入拼音组合残留），真实手输没这个问题；③ `etToken.setSingleLine(true)` 会覆盖密码 transformation，mask 要放在 setSingleLine/setText 之后；④ `am start --ei project 1` 是 int extra，手机会 `getLongExtra` 读不到（代码里加了 getIntExtra 兜底）；⑤ MIUI 走「文件安装器」升级时可能弹「是否允许 Shell 安装应用？」（勾了「记住我的选择」+ 允许）→ 再弹「未查询到 ICP 备案」→ 点「继续安装」才完成。
+- v8/v9（13:05-13:23）：贴边条再收窄到 10dp×48dp（窗口 `(1170,422)(30x144)`）✔；面板胶囊实测：点「优先级」→低、点「到期」→今天/明天 09:00、点「提醒」→到期时、点「重复」→每天，提交后 DB：`priority=1, due_date=2027-01-01 01:00 UTC(=明天09:00), repeat_after=86400, repeat_mode=0`，`task_reminders` 有 `relative_to=due_date, relative_period=0` 行 ✔；「列表」首行点「＋子」→ 胶囊变 `↳ 子任务 · v8optpro…` → 添加后 `task_relations` 出现 `subtask(2987→2988)` + 反向 `parenttask(2988→2987)` ✔；深色模式：`cmd uimode night yes` 后像素采样 `app_bg=#111014 / card=#1C1B21 / input=#2A2833`，`night no` 后 `#FAF7F2` ✔；截图观感：三张圆角卡 + 胶囊按钮，暗紫高亮可读（小瑕疵：下拉框补了 ▾ 在 input 同款底上、标题上边距加到 32dp）。
+- 测试产物清理：临时任务 2979/2980/2984/2985/2986/2987/2988 均已 `DELETE /tasks/{id}` 软删。
+- 踩坑：① 中文输入法还在拼音 composing 时点「添加」，`getText()` 可能为空/带组合态，先选词上屏再点「添加」；② `adb shell input text` 注入的中文路径会带 `————` 前缀（adb 注入拼音组合残留），真实手输没这个问题；③ `etToken.setSingleLine(true)` 会覆盖密码 transformation，mask 要放在 setSingleLine/setText 之后；④ `am start --ei project 1` 是 int extra，手机会 `getLongExtra` 读不到（代码里加了 getIntExtra 兜底）；⑤ MIUI 走「文件安装器」升级时可能弹「是否允许 Shell 安装应用？」（勾了「记住我的选择」+ 允许）→ 再弹「未查询到 ICP 备案」→ 点「继续安装」才完成；之后有时自动装完、有时要手动点；⑥ 胶囊文字变长会撑宽 → 同一行后续胶囊位置会挪，自动化点击前要先重新 dump 坐标；⑦ 切换系统夜间模式时已 inflate 的 overlay 不会自动换色（重启面板/服务后生效）。
 
 ## 代码结构
 
@@ -71,20 +80,22 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 app/src/main/
   AndroidManifest.xml
   java/top/yzzs/vikunjafloat/
-    MainActivity.java   # 设置页（代码拼 UI；Token 掩码；项目下拉 + ID 手填；自动加载项目）
-    FloatService.java   # 前台服务 + 悬浮球（拖动/贴边收起/长按展开）+ 输入面板 + 待办列表面板
-    Api.java            # HttpURLConnection：createTask(PUT) / listTasks / setTaskDone / listProjects / getProject
+    MainActivity.java   # 设置页（三张圆角卡片 + 颜色取 @color，随系统 night 自动深/浅）
+    FloatService.java   # 前台服务 + 悬浮球（拖动/贴边细条/长按展开）+ 输入面板(5 胶囊) + 待办列表面板(＋子)
+    Api.java            # HttpURLConnection：createTask(PUT, due/reminders/repeat) / addSubtask / listTasks / setTaskDone / listProjects / getProject
     Prefs.java          # SharedPreferences
-  res/layout/overlay_panel.xml
-  res/layout/overlay_list.xml
-  res/drawable/{bubble_bg,dock_bg,panel_bg,ic_launcher,ic_stat}.xml
+  res/layout/{overlay_panel,overlay_list,spinner_item,spinner_dropdown_item}.xml
+  res/drawable/{bubble_bg,dock_bg,panel_bg,chip_bg,input_bg,btn_primary,ic_launcher,ic_stat}.xml
+  res/values/colors.xml + res/values-night/colors.xml   # 浅色/深色两套配色
+  res/values/styles.xml + res/values-night/styles.xml   # 浅色/深色 AppTheme
 scripts/build.sh        # aapt2 → javac → d8 → zipalign → apksigner（支持 VERSION_CODE/VERSION_NAME）
 scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在 ~/.config/vikunja-float/token）
 ```
 
 ## 已知限制 / 后续
 
-- 只支持标题 + `!1`~`!5` 优先级，没实现 Quick Add Magic（日期、`+project`、`*label`）
+- 只支持标题 + `!1`~`!5` 优先级，没实现完整 Quick Add Magic（日期词、`+project`、`*label`）；到期/提醒/重复都是预设胶囊循环（没有自定义日期时间选择器）
+- 选项胶囊只对「新建」生效（列表里查看/完成现有任务，没做编辑到期/提醒/重复；子任务目前只能在列表行「＋子」创建，看不到子任务层级）
 - 硬件 Enter 在中文输入法 composing 时被输入法吃掉、不会触发提交 → 主力路径是「添加」按钮（输入法「完成」键走 IME_ACTION_DONE 也会提交）
 - 悬浮球位置拖动后会写回 `Prefs.bubblePos`；prefs 不在导出范围（allowBackup=false）
 - 贴边把手里能安全拖拽的区域太小：HyperOS 右边缘约 48px 是系统返回手势区，从把手往内划会触发返回 → 展开请用**长按**；把手单击=打开输入面板

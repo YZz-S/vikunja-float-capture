@@ -27,6 +27,10 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Locale;
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,6 +59,23 @@ public class FloatService extends Service implements View.OnTouchListener {
     private View listPanel;
     private LinearLayout listRows;
     private TextView listSub;
+
+    // quick-add chips + option state
+    private TextView chipPri, chipDue, chipRem, chipRep, chipSub;
+    private int optPriority;   // 0..5
+    private int optDue;        // index into DUE_LABELS
+    private int optReminder;   // index into REM_LABELS
+    private int optRepeat;     // index into REP_LABELS
+    private long optParentId = -1;
+    private String optParentTitle = "";
+
+    private static final String[] PRI_LABELS = {"无", "低", "中", "高", "紧急", "立刻"};
+    private static final String[] DUE_LABELS = {"无", "今天 21:00", "明天 09:00", "后天 09:00", "7天后 09:00"};
+    private static final String[] REM_LABELS = {"无", "到期时", "提前10分钟", "提前1小时", "提前1天"};
+    private static final int[] REM_OFFSETS = {0, 0, -600, -3600, -86400};
+    private static final String[] REP_LABELS = {"无", "每天", "每周", "每月"};
+    private static final long[] REP_SECONDS = {0, 86400, 604800, 0};
+    private static final int[] REP_MODES = {0, 0, 0, 1};
 
     // drag / dock state
     private float downRawX, downRawY;
@@ -172,9 +193,9 @@ public class FloatService extends Service implements View.OnTouchListener {
         docked = prefs.docked();
         dockSide = prefs.dockSide();
         if (docked) {
-            bubbleLp.width = dp(16);
-            bubbleLp.height = dp(52);
-            bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - dp(16);
+            bubbleLp.width = dp(10);
+            bubbleLp.height = dp(48);
+            bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - dp(10);
             bubbleLp.y = prefs.bubbleY();
             applyDockLook(tv, true);
         } else {
@@ -209,9 +230,9 @@ public class FloatService extends Service implements View.OnTouchListener {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         docked = true;
         dockSide = side;
-        bubbleLp.width = dp(16);
-        bubbleLp.height = dp(52);
-        bubbleLp.x = side == 0 ? 0 : dm.widthPixels - dp(16);
+        bubbleLp.width = dp(10);
+        bubbleLp.height = dp(48);
+        bubbleLp.x = side == 0 ? 0 : dm.widthPixels - dp(10);
         if (bubble instanceof TextView) {
             applyDockLook((TextView) bubble, true);
         }
@@ -225,8 +246,8 @@ public class FloatService extends Service implements View.OnTouchListener {
     private void applyDockLook(TextView tv, boolean dockedLook) {
         if (dockedLook) {
             tv.setText(dockSide == 0 ? "‹" : "›");
-            tv.setTextSize(14);
-            tv.setTextColor(0x66FFFFFF);
+            tv.setTextSize(11);
+            tv.setTextColor(getColor(R.color.dock_arrow));
             tv.setBackgroundResource(R.drawable.dock_bg);
             if (Build.VERSION.SDK_INT >= 21) {
                 tv.setElevation(0f);
@@ -337,8 +358,31 @@ public class FloatService extends Service implements View.OnTouchListener {
     // ---------------------------------------------------------------- quick add
 
     private void showPanel() {
+        resetOptions();
+        showPanelInternal();
+    }
+
+    /** From the list's "＋子" button: open quick-add with a preset parent subtask context. */
+    private void showPanelWithParent(long parentId, String parentTitle) {
+        resetOptions();
+        optParentId = parentId;
+        optParentTitle = parentTitle == null ? "" : parentTitle;
+        showPanelInternal();
+    }
+
+    private void resetOptions() {
+        optPriority = 0;
+        optDue = 0;
+        optReminder = 0;
+        optRepeat = 0;
+        optParentId = -1;
+        optParentTitle = "";
+    }
+
+    private void showPanelInternal() {
         hideListPanel();
         if (panel != null) {
+            updateChips();
             if (input != null) {
                 input.requestFocus();
                 showIme();
@@ -347,6 +391,50 @@ public class FloatService extends Service implements View.OnTouchListener {
         }
         panel = LayoutInflater.from(this).inflate(R.layout.overlay_panel, null);
         input = (EditText) panel.findViewById(R.id.qa_input);
+        chipPri = (TextView) panel.findViewById(R.id.qa_pri);
+        chipDue = (TextView) panel.findViewById(R.id.qa_due);
+        chipRem = (TextView) panel.findViewById(R.id.qa_rem);
+        chipRep = (TextView) panel.findViewById(R.id.qa_rep);
+        chipSub = (TextView) panel.findViewById(R.id.qa_sub);
+        chipPri.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                optPriority = (optPriority + 1) % PRI_LABELS.length;
+                updateChips();
+            }
+        });
+        chipDue.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                optDue = (optDue + 1) % DUE_LABELS.length;
+                updateChips();
+            }
+        });
+        chipRem.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                optReminder = (optReminder + 1) % REM_LABELS.length;
+                if (optReminder > 0 && optDue == 0) {
+                    optDue = 1;
+                }
+                updateChips();
+            }
+        });
+        chipRep.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                optRepeat = (optRepeat + 1) % REP_LABELS.length;
+                updateChips();
+            }
+        });
+        chipSub.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (optParentId > 0) {
+                    optParentId = -1;
+                    optParentTitle = "";
+                    updateChips();
+                    Toast.makeText(FloatService.this, "已取消子任务挂靠", Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(FloatService.this, "点「列表」→ 任务右侧「＋子」来加子任务", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
         TextView project = (TextView) panel.findViewById(R.id.qa_project);
         project.setText("→ " + prefs.projectTitle());
         TextView list = (TextView) panel.findViewById(R.id.qa_list);
@@ -422,6 +510,42 @@ public class FloatService extends Service implements View.OnTouchListener {
                 showIme();
             }
         }, 150);
+
+        updateChips();
+    }
+
+    private void updateChips() {
+        if (chipPri == null) {
+            return;
+        }
+        chipPri.setText("优先级 · " + PRI_LABELS[optPriority]);
+        chipDue.setText("到期 · " + DUE_LABELS[optDue]);
+        chipRem.setText("提醒 · " + REM_LABELS[optReminder]);
+        chipRep.setText("重复 · " + REP_LABELS[optRepeat]);
+        if (optParentId > 0) {
+            String t = optParentTitle == null ? "" : optParentTitle;
+            if (t.length() > 8) {
+                t = t.substring(0, 8) + "…";
+            }
+            chipSub.setText("↳ 子任务 · " + t);
+        } else {
+            chipSub.setText("子任务 ＋");
+        }
+    }
+
+    private String buildDueIso(int idx) {
+        Calendar cal = Calendar.getInstance();
+        cal.set(Calendar.HOUR_OF_DAY, 21);
+        cal.set(Calendar.MINUTE, 0);
+        cal.set(Calendar.SECOND, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        if (idx >= 2) {
+            cal.add(Calendar.DAY_OF_YEAR, idx == 2 ? 1 : (idx == 3 ? 2 : 7));
+            cal.set(Calendar.HOUR_OF_DAY, 9);
+        }
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
+        sdf.setTimeZone(TimeZone.getDefault());
+        return sdf.format(cal.getTime());
     }
 
     private void showIme() {
@@ -478,7 +602,11 @@ public class FloatService extends Service implements View.OnTouchListener {
         }
         String[] parsed = parseInput(raw);
         final String title = parsed[0];
-        final int priority = Integer.parseInt(parsed[1]);
+        int inlinePri = Integer.parseInt(parsed[1]);
+        if (inlinePri > 0) {
+            optPriority = inlinePri;   // typed "!3" wins over the chip
+        }
+        final int priority = optPriority;
         if (title.isEmpty()) {
             return;
         }
@@ -486,22 +614,68 @@ public class FloatService extends Service implements View.OnTouchListener {
             Toast.makeText(this, "请先在 Vikunja 速记里填写 API Token", Toast.LENGTH_LONG).show();
             return;
         }
-        input.setEnabled(false);
-        Api.createTask(prefs.server(), prefs.token(), prefs.projectId(), title, priority, new Api.Cb<Long>() {
-            public void ok(Long id) {
-                Toast.makeText(FloatService.this,
-                        "已添加：" + title + "  →  " + prefs.projectTitle(), Toast.LENGTH_SHORT).show();
-                hidePanel();
-            }
+        if (optReminder > 0 && optDue == 0) {
+            optDue = 1;
+            updateChips();
+        }
+        final String dueIso = optDue > 0 ? buildDueIso(optDue) : null;
+        final Integer reminderOffset = optReminder > 0 ? Integer.valueOf(REM_OFFSETS[optReminder]) : null;
+        final long repeatAfter = REP_SECONDS[optRepeat];
+        final int repeatMode = REP_MODES[optRepeat];
+        final String meta = buildMetaSuffix();
 
-            public void fail(String err) {
-                Toast.makeText(FloatService.this, "添加失败：" + err, Toast.LENGTH_LONG).show();
-                if (input != null) {
-                    input.setEnabled(true);
-                    input.requestFocus();
-                }
-            }
-        });
+        input.setEnabled(false);
+        Api.createTask(prefs.server(), prefs.token(), prefs.projectId(), title, priority,
+                dueIso, reminderOffset, repeatAfter, repeatMode, new Api.Cb<Long>() {
+                    public void ok(final Long id) {
+                        if (optParentId > 0 && id != null && id > 0) {
+                            final long parent = optParentId;
+                            final String pt = optParentTitle;
+                            Api.addSubtask(prefs.server(), prefs.token(), parent, id, new Api.Cb<Void>() {
+                                public void ok(Void v) {
+                                    Toast.makeText(FloatService.this,
+                                            "已添加子任务：" + title + " ↳ " + pt + meta, Toast.LENGTH_SHORT).show();
+                                    hidePanel();
+                                }
+
+                                public void fail(String err) {
+                                    Toast.makeText(FloatService.this,
+                                            "任务已建，但挂子任务失败：" + err, Toast.LENGTH_LONG).show();
+                                    hidePanel();
+                                }
+                            });
+                        } else {
+                            Toast.makeText(FloatService.this,
+                                    "已添加：" + title + "  →  " + prefs.projectTitle() + meta, Toast.LENGTH_SHORT).show();
+                            hidePanel();
+                        }
+                    }
+
+                    public void fail(String err) {
+                        Toast.makeText(FloatService.this, "添加失败：" + err, Toast.LENGTH_LONG).show();
+                        if (input != null) {
+                            input.setEnabled(true);
+                            input.requestFocus();
+                        }
+                    }
+                });
+    }
+
+    private String buildMetaSuffix() {
+        StringBuilder sb = new StringBuilder();
+        if (optDue > 0) {
+            sb.append(" · 到期 ").append(DUE_LABELS[optDue]);
+        }
+        if (optReminder > 0) {
+            sb.append(" · 提醒 ").append(REM_LABELS[optReminder]);
+        }
+        if (optRepeat > 0) {
+            sb.append(" · 重复 ").append(REP_LABELS[optRepeat]);
+        }
+        if (optPriority > 0) {
+            sb.append(" · 优先级 ").append(PRI_LABELS[optPriority]);
+        }
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------- task list
@@ -616,7 +790,7 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView check = new TextView(this);
             check.setText("○");
             check.setTextSize(16);
-            check.setTextColor(0xFF7C4DFF);
+            check.setTextColor(getColor(R.color.accent));
             check.setPadding(0, 0, dp(10), 0);
             check.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -628,11 +802,24 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView tv = new TextView(this);
             tv.setText(title);
             tv.setTextSize(14);
-            tv.setTextColor(0xFF222222);
+            tv.setTextColor(getColor(R.color.text_primary));
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             row.addView(tv);
+
+            TextView subAdd = new TextView(this);
+            subAdd.setText("＋子");
+            subAdd.setTextSize(12);
+            subAdd.setTextColor(getColor(R.color.accent));
+            subAdd.setPadding(dp(6), dp(4), dp(6), dp(4));
+            subAdd.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    hideListPanel();
+                    showPanelWithParent(id, title);
+                }
+            });
+            row.addView(subAdd);
 
             if (pri > 0 || (due != null && !due.isEmpty())) {
                 TextView meta = new TextView(this);
@@ -648,13 +835,16 @@ public class FloatService extends Service implements View.OnTouchListener {
                 }
                 meta.setText(sb.toString());
                 meta.setTextSize(11);
-                meta.setTextColor(0xFF888888);
+                meta.setTextColor(getColor(R.color.text_tertiary));
                 meta.setPadding(dp(8), 0, 0, 0);
                 row.addView(meta);
             }
             listRows.addView(row);
+            View div = new View(this);
+            div.setBackgroundColor(getColor(R.color.divider));
+            listRows.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         }
-        listSub.setText("未完成 " + n + " 条 · 点 ○ 标完成");
+        listSub.setText("未完成 " + n + " 条 · 点 ○ 完成 · ＋子 加子任务");
     }
 
     private void markDone(final long id, final View rowView) {
@@ -665,7 +855,7 @@ public class FloatService extends Service implements View.OnTouchListener {
                         listRows.removeView(rowView);
                     } catch (Exception ignored) {
                     }
-                    listSub.setText("未完成 " + listRows.getChildCount() + " 条 · 点 ○ 标完成");
+                    listSub.setText("未完成 " + listRows.getChildCount() + " 条 · 点 ○ 完成 · ＋子 加子任务");
                 }
                 Toast.makeText(FloatService.this, "已完成 ✓", Toast.LENGTH_SHORT).show();
             }

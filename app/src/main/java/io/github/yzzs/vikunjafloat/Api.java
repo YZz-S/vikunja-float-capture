@@ -80,7 +80,10 @@ final class Api {
     }
 
     static void createTask(final String server, final String token, final long projectId,
-                           final String title, final int priority, final Cb<Long> cb) {
+                           final String title, final int priority,
+                           final String dueIso, final Integer reminderOffset,
+                           final long repeatAfter, final int repeatMode,
+                           final Cb<Long> cb) {
         new Thread(new Runnable() {
             public void run() {
                 try {
@@ -88,6 +91,23 @@ final class Api {
                     payload.put("title", title);
                     if (priority > 0) {
                         payload.put("priority", priority);
+                    }
+                    if (dueIso != null && !dueIso.isEmpty()) {
+                        payload.put("due_date", dueIso);
+                    }
+                    if (reminderOffset != null) {
+                        JSONObject rm = new JSONObject();
+                        rm.put("relative_to", "due_date");
+                        rm.put("relative_period", reminderOffset.intValue());
+                        JSONArray rms = new JSONArray();
+                        rms.put(rm);
+                        payload.put("reminders", rms);
+                    }
+                    if (repeatAfter > 0) {
+                        payload.put("repeat_after", repeatAfter);
+                    }
+                    if (repeatMode > 0) {
+                        payload.put("repeat_mode", repeatMode);
                     }
                     // Vikunja creates tasks in a project with PUT (not POST)
                     String url = base(server) + "/api/v1/projects/" + projectId + "/tasks";
@@ -136,6 +156,43 @@ final class Api {
                         MAIN.post(new Runnable() {
                             public void run() {
                                 cb.ok(o);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** Make childId a subtask of parentId: PUT /api/v1/tasks/{parentId}/relations. */
+    static void addSubtask(final String server, final String token, final long parentId,
+                           final long childId, final Cb<Void> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("relation_kind", "subtask");
+                    body.put("other_task_id", childId);
+                    String[] r = call("PUT", base(server) + "/api/v1/tasks/" + parentId + "/relations",
+                            token, body.toString());
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200 || code == 201) {
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(null);
                             }
                         });
                     } else {

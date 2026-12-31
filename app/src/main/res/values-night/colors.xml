@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#111014</color>
+    <color name="surface">#1C1B21</color>
+    <color name="input_bg">#2A2833</color>
+    <color name="text_primary">#F2F1F6</color>
+    <color name="text_secondary">#A9A6B4</color>
+    <color name="text_tertiary">#77747F</color>
+    <color name="accent">#B39DFF</color>
+    <color name="accent_on">#1B1330</color>
+    <color name="chip_bg">#2A2340</color>
+    <color name="chip_text">#CDBBFF</color>
+    <color name="divider">#34323C</color>
+    <color name="bubble_fill">#7C4DFF</color>
+    <color name="bubble_text">#FFFFFF</color>
+    <color name="dock_fill">#14000000</color>
+    <color name="dock_stroke">#33FFFFFF</color>
+    <color name="dock_arrow">#66FFFFFF</color>
+</resources>

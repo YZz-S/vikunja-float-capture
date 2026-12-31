@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -92,7 +93,11 @@ public class MainActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private TextView makeText(String s, float sp, int color, boolean bold) {
+    private int col(int id) {
+        return getColor(id);
+    }
+
+    private TextView text(String s, float sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(sp);
@@ -100,62 +105,114 @@ public class MainActivity extends Activity {
         if (bold) {
             t.setTypeface(null, Typeface.BOLD);
         }
-        t.setPadding(0, dp(6), 0, dp(6));
+        t.setPadding(0, dp(4), 0, dp(4));
         return t;
     }
 
-    private TextView makeLabel(String s) {
-        TextView t = makeText(s, 13, 0xFF666666, false);
-        t.setPadding(0, dp(14), 0, dp(2));
+    private TextView label(String s) {
+        TextView t = text(s, 12, col(R.color.text_secondary), false);
+        t.setPadding(0, dp(12), 0, dp(4));
         return t;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackgroundResource(R.drawable.panel_bg);
+        c.setPadding(dp(16), dp(14), dp(16), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private EditText input(String value, int inputType, boolean password) {
+        EditText e = new EditText(this);
+        e.setBackgroundResource(R.drawable.input_bg);
+        e.setText(value);
+        e.setInputType(inputType);
+        e.setSingleLine(true);
+        e.setTextSize(15);
+        e.setTextColor(col(R.color.text_primary));
+        e.setHintTextColor(col(R.color.text_tertiary));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        if (password) {
+            e.setTransformationMethod(new PasswordTransformationMethod());
+        }
+        return e;
+    }
+
+    private TextView pill(String text, boolean primary) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTypeface(null, Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(14), dp(11), dp(14), dp(11));
+        if (primary) {
+            b.setBackgroundResource(R.drawable.btn_primary);
+            b.setTextColor(col(R.color.accent_on));
+        } else {
+            b.setBackgroundResource(R.drawable.chip_bg);
+            b.setTextColor(col(R.color.chip_text));
+        }
+        return b;
     }
 
     private void buildUi() {
         ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(col(R.color.app_bg));
+        sv.setFillViewport(true);
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        ll.setPadding(pad, pad, pad, pad);
+        int pad = dp(16);
+        ll.setPadding(pad, dp(32), pad, dp(30));
         sv.addView(ll);
 
-        ll.addView(makeText("Vikunja 速记 · 悬浮窗快速添加", 22, 0xFF1F1F1F, true));
-        ll.addView(makeText("点悬浮球 → 输入一行 → 点「添加」即写入 Vikunja；面板里点「列表」看该项目未完成待办，点 ○ 标完成。球可拖到屏幕左右边缘自动收起成小把手。", 13, 0xFF666666, false));
+        ll.addView(text("Vikunja 速记", 26, col(R.color.text_primary), true));
+        ll.addView(text("点悬浮球快速记待办 · 看列表 · 标完成；拖到屏幕边缘可收起", 13, col(R.color.text_secondary), false));
 
-        ll.addView(makeLabel("服务器地址"));
-        etServer = new EditText(this);
-        etServer.setText(prefs.server());
-        etServer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        ll.addView(etServer);
+        // ---- Card 1: 连接 ----
+        LinearLayout c1 = card();
+        c1.addView(label("服务器地址"));
+        etServer = input(prefs.server(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false);
+        c1.addView(etServer);
+        c1.addView(label("API Token"));
+        etToken = input(prefs.token(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
+        c1.addView(etToken);
 
-        ll.addView(makeLabel("API Token"));
-        etToken = new EditText(this);
-        etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etToken.setSingleLine(true);
-        etToken.setText(prefs.token());
-        // must come after setSingleLine()/setText() — otherwise the mask gets replaced
-        etToken.setTransformationMethod(new PasswordTransformationMethod());
-        ll.addView(etToken);
-
-        Button load = new Button(this);
-        load.setText("验证并加载项目");
+        TextView load = pill("验证并加载项目", false);
+        LinearLayout.LayoutParams lpW = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpW.topMargin = dp(12);
+        c1.addView(load, lpW);
         load.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 save();
                 loadProjects();
             }
         });
-        ll.addView(load);
+        ll.addView(c1);
 
-        ll.addView(makeLabel("默认项目"));
+        // ---- Card 2: 默认项目 ----
+        LinearLayout c2 = card();
+        c2.addView(label("默认项目"));
+        LinearLayout spRow = new LinearLayout(this);
+        spRow.setOrientation(LinearLayout.HORIZONTAL);
+        spRow.setGravity(Gravity.CENTER_VERTICAL);
+        spRow.setBackgroundResource(R.drawable.input_bg);
+        spRow.setPadding(dp(4), dp(2), dp(10), dp(2));
         spProjects = new Spinner(this);
-        ll.addView(spProjects);
-
-        ll.addView(makeLabel("默认项目 ID（列表里找不到时手填）"));
-        etProjectId = new EditText(this);
-        etProjectId.setInputType(InputType.TYPE_CLASS_NUMBER);
-        etProjectId.setText(String.valueOf(prefs.projectId()));
-        ll.addView(etProjectId);
-
+        spProjects.setBackgroundColor(0x00000000);
+        spRow.addView(spProjects, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView arrow = text("▾", 14, col(R.color.text_tertiary), false);
+        arrow.setPadding(0, 0, dp(2), 0);
+        spRow.addView(arrow);
+        c2.addView(spRow);
+        c2.addView(label("项目 ID（列表里缺项时手填）"));
+        etProjectId = input(String.valueOf(prefs.projectId()), InputType.TYPE_CLASS_NUMBER, false);
+        c2.addView(etProjectId);
         spProjects.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (position >= 0 && position < ids.size() && etProjectId != null) {
@@ -166,9 +223,11 @@ public class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
-
-        Button saveBtn = new Button(this);
-        saveBtn.setText("保存设置");
+        TextView saveBtn = pill("保存设置", true);
+        LinearLayout.LayoutParams lpW2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpW2.topMargin = dp(12);
+        c2.addView(saveBtn, lpW2);
         saveBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 save();
@@ -176,32 +235,43 @@ public class MainActivity extends Activity {
                 updateStatus();
             }
         });
-        ll.addView(saveBtn);
+        ll.addView(c2);
 
-        Button on = new Button(this);
-        on.setText("开启悬浮球");
+        // ---- Card 3: 悬浮球 ----
+        LinearLayout c3 = card();
+        c3.addView(label("悬浮球"));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView on = pill("开启悬浮球", true);
+        TextView off = pill("关闭悬浮球", false);
+        LinearLayout.LayoutParams half1 = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        half1.rightMargin = dp(8);
+        row.addView(on, half1);
+        row.addView(off, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         on.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 enableBubble();
             }
         });
-        ll.addView(on);
-
-        Button off = new Button(this);
-        off.setText("关闭悬浮球");
         off.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 disableBubble();
             }
         });
-        ll.addView(off);
-
-        tvStatus = makeText("", 13, 0xFF444444, false);
-        ll.addView(tvStatus);
-
-        ll.addView(makeText(
+        c3.addView(row);
+        tvStatus = text("", 12, col(R.color.text_secondary), false);
+        tvStatus.setPadding(0, dp(10), 0, 0);
+        c3.addView(tvStatus);
+        c3.addView(text(
                 "小米/HyperOS：还需在「应用信息 → 其他权限」中允许「显示在其他应用上层」，并建议打开「自启动」，否则系统会回收悬浮球服务。",
-                12, 0xFF888888, false));
+                11, col(R.color.text_tertiary), false));
+        ll.addView(c3);
+
+        TextView ft = text("v9 · 跟随系统深色模式", 11, col(R.color.text_tertiary), false);
+        ft.setGravity(Gravity.CENTER);
+        ft.setPadding(0, dp(18), 0, 0);
+        ll.addView(ft);
 
         setContentView(sv);
     }
@@ -237,8 +307,8 @@ public class MainActivity extends Activity {
 
     private void bindProjects(long selectId) {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                MainActivity.this, android.R.layout.simple_spinner_item, titles);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                MainActivity.this, R.layout.spinner_item, titles);
+        adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
         spProjects.setAdapter(adapter);
         int sel = ids.indexOf(Long.valueOf(selectId));
         if (sel < 0) {
