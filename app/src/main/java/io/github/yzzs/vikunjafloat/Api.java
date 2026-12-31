@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 /** Minimal Vikunja REST client (API token auth). */
@@ -135,6 +136,97 @@ final class Api {
                         MAIN.post(new Runnable() {
                             public void run() {
                                 cb.ok(o);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** Unfinished tasks of a project (filter: project_id = X && done = false), newest first. */
+    static void listTasks(final String server, final String token, final long projectId, final Cb<JSONArray> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String filter = "project_id = " + projectId + " && done = false";
+                    String url = base(server) + "/api/v1/tasks?filter="
+                            + URLEncoder.encode(filter, "UTF-8")
+                            + "&per_page=50&sort_by=created&order_by=desc";
+                    String[] r = call("GET", url, token, null);
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        JSONArray arr = new JSONArray(r[1]);
+                        JSONArray out = new JSONArray();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject p = arr.optJSONObject(i);
+                            if (p == null) {
+                                continue;
+                            }
+                            JSONObject o = new JSONObject();
+                            o.put("id", p.optLong("id"));
+                            o.put("title", p.optString("title"));
+                            String due = p.optString("due_date", "");
+                            if (due.startsWith("0001")) {
+                                due = "";
+                            } else if (due.length() >= 10) {
+                                due = due.substring(0, 10);
+                            }
+                            o.put("due", due);
+                            o.put("priority", p.optInt("priority", 0));
+                            out.put(o);
+                        }
+                        final JSONArray fout = out;
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(fout);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** Mark a task done: POST /api/v1/tasks/{id} with {"done": true}. */
+    static void setTaskDone(final String server, final String token, final long taskId, final Cb<Void> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("done", true);
+                    String[] r = call("POST", base(server) + "/api/v1/tasks/" + taskId, token, body.toString());
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(null);
                             }
                         });
                     } else {

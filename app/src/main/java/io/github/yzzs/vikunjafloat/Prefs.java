@@ -39,6 +39,18 @@ final class Prefs {
         return sp.getBoolean("bubbleWanted", false);
     }
 
+    boolean docked() {
+        return sp.getBoolean("docked", false);
+    }
+
+    int dockSide() {
+        return sp.getInt("dockSide", 1);
+    }
+
+    void setDock(boolean docked, int side) {
+        sp.edit().putBoolean("docked", docked).putInt("dockSide", side).apply();
+    }
+
     void save(String server, String token, long projectId, String projectTitle) {
         sp.edit()
                 .putString("server", server)

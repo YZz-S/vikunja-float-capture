@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
         sv.addView(ll);
 
         ll.addView(makeText("Vikunja 速记 · 悬浮窗快速添加", 22, 0xFF1F1F1F, true));
-        ll.addView(makeText("点悬浮球 → 输入一行 → 点「添加」即写入 Vikunja。默认写到所选项目，可在下面改。", 13, 0xFF666666, false));
+        ll.addView(makeText("点悬浮球 → 输入一行 → 点「添加」即写入 Vikunja；面板里点「列表」看该项目未完成待办，点 ○ 标完成。球可拖到屏幕左右边缘自动收起成小把手。", 13, 0xFF666666, false));
 
         ll.addView(makeLabel("服务器地址"));
         etServer = new EditText(this);

@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.IBinder;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -17,19 +18,23 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Foreground service that keeps two overlay windows:
- *  1) a draggable bubble (always visible over other apps)
- *  2) a one-line quick-add panel (EditText + IME Done) shown when the bubble is tapped
+ * Foreground service that keeps overlay windows:
+ *  1) a draggable bubble (always visible over other apps; docks to the screen edge as a slim handle)
+ *  2) a one-line quick-add panel shown when the bubble is tapped
+ *  3) a task list panel of the default project (unfinished tasks, tap ○ to mark done)
  */
 public class FloatService extends Service implements View.OnTouchListener {
 
@@ -47,10 +52,27 @@ public class FloatService extends Service implements View.OnTouchListener {
     private View panel;
     private EditText input;
 
-    // drag state
+    private View listPanel;
+    private LinearLayout listRows;
+    private TextView listSub;
+
+    // drag / dock state
     private float downRawX, downRawY;
     private int downLpX, downLpY;
     private boolean moved;
+    private boolean docked;
+    private int dockSide; // 0 = left, 1 = right
+    private boolean longPressFired;
+
+    private final Runnable longPressRun = new Runnable() {
+        public void run() {
+            if (docked && !moved) {
+                longPressFired = true;
+                expandFromDock();
+                Toast.makeText(FloatService.this, "已展开悬浮球", Toast.LENGTH_SHORT).show();
+            }
+        }
+    };
 
     @Override
     public void onCreate() {
@@ -87,6 +109,7 @@ public class FloatService extends Service implements View.OnTouchListener {
     public void onDestroy() {
         running = false;
         hidePanel();
+        hideListPanel();
         if (bubble != null) {
             try {
                 wm.removeView(bubble);
@@ -110,7 +133,7 @@ public class FloatService extends Service implements View.OnTouchListener {
                 : new Notification.Builder(this);
         b.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("Vikunja 速记")
-                .setContentText("悬浮球运行中：点按悬浮球即可快速添加待办")
+                .setContentText("悬浮球运行中：点按悬浮球即可快速添加待办 / 查看列表")
                 .setOngoing(true);
         Notification n = b.build();
         if (Build.VERSION.SDK_INT >= 34) {
@@ -126,11 +149,9 @@ public class FloatService extends Service implements View.OnTouchListener {
 
     private void showBubble() {
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int size = dp(56);
 
         TextView tv = new TextView(this);
         tv.setText("＋");
-        tv.setTextSize(26);
         tv.setTextColor(0xFFFFFFFF);
         tv.setGravity(Gravity.CENTER);
         tv.setBackgroundResource(R.drawable.bubble_bg);
@@ -144,19 +165,89 @@ public class FloatService extends Service implements View.OnTouchListener {
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         bubbleLp = new WindowManager.LayoutParams(
-                size, size, type,
+                dp(56), dp(56), type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         bubbleLp.gravity = Gravity.TOP | Gravity.START;
-        int savedX = prefs.bubbleX();
-        bubbleLp.x = savedX >= 0 ? savedX : dm.widthPixels - size - dp(8);
-        bubbleLp.y = prefs.bubbleY();
+        docked = prefs.docked();
+        dockSide = prefs.dockSide();
+        if (docked) {
+            bubbleLp.width = dp(22);
+            bubbleLp.height = dp(56);
+            bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - dp(22);
+            bubbleLp.y = prefs.bubbleY();
+            tv.setTextSize(18);
+            tv.setAlpha(0.45f);
+        } else {
+            int savedX = prefs.bubbleX();
+            bubbleLp.x = savedX >= 0 ? savedX : dm.widthPixels - dp(56) - dp(8);
+            bubbleLp.y = prefs.bubbleY();
+            tv.setTextSize(26);
+        }
 
         wm.addView(bubble, bubbleLp);
     }
 
+    private void clampBubble(DisplayMetrics dm) {
+        int w = bubbleLp.width;
+        int h = bubbleLp.height;
+        if (bubbleLp.x < 0) {
+            bubbleLp.x = 0;
+        }
+        if (bubbleLp.x > dm.widthPixels - w) {
+            bubbleLp.x = dm.widthPixels - w;
+        }
+        if (bubbleLp.y < dp(24)) {
+            bubbleLp.y = dp(24);
+        }
+        if (bubbleLp.y > dm.heightPixels - h - dp(24)) {
+            bubbleLp.y = dm.heightPixels - h - dp(24);
+        }
+    }
+
+    /** Collapse the bubble into a slim translucent handle at the given screen edge. */
+    private void dock(int side) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        docked = true;
+        dockSide = side;
+        bubbleLp.width = dp(22);
+        bubbleLp.height = dp(56);
+        bubbleLp.x = side == 0 ? 0 : dm.widthPixels - dp(22);
+        if (bubble instanceof TextView) {
+            ((TextView) bubble).setTextSize(18);
+        }
+        bubble.setAlpha(0.45f);
+        wm.updateViewLayout(bubble, bubbleLp);
+        prefs.setDock(true, side);
+        prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
+        Toast.makeText(this, "已靠边收起 · 长按展开，单击快速添加", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Long-press on the docked handle → expand back to the full bubble, slightly inside the edge. */
+    private void expandFromDock() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        undock();
+        bubbleLp.x = dm.widthPixels - dp(56) - dp(8);
+        clampBubble(dm);
+        wm.updateViewLayout(bubble, bubbleLp);
+        prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
+    }
+
+    /** Restore the full-size bubble (caller is responsible for updateViewLayout). */
+    private void undock() {
+        docked = false;
+        bubbleLp.width = dp(56);
+        bubbleLp.height = dp(56);
+        if (bubble instanceof TextView) {
+            ((TextView) bubble).setTextSize(26);
+        }
+        bubble.setAlpha(1f);
+        prefs.setDock(false, dockSide);
+    }
+
     @Override
     public boolean onTouch(View v, MotionEvent ev) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
         switch (ev.getAction()) {
             case MotionEvent.ACTION_DOWN:
                 downRawX = ev.getRawX();
@@ -164,31 +255,71 @@ public class FloatService extends Service implements View.OnTouchListener {
                 downLpX = bubbleLp.x;
                 downLpY = bubbleLp.y;
                 moved = false;
+                longPressFired = false;
+                if (docked && bubble != null) {
+                    bubble.postDelayed(longPressRun, 450);
+                }
                 return true;
             case MotionEvent.ACTION_MOVE:
                 float dx = ev.getRawX() - downRawX;
                 float dy = ev.getRawY() - downRawY;
                 if (!moved && (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6))) {
                     moved = true;
+                    if (bubble != null) {
+                        bubble.removeCallbacks(longPressRun);
+                    }
+                    if (docked) {
+                        // 从贴边把手拖出 → 恢复完整悬浮球，并跟手继续拖
+                        undock();
+                        bubbleLp.x = (int) (ev.getRawX() - bubbleLp.width / 2f);
+                        bubbleLp.y = (int) (ev.getRawY() - bubbleLp.height / 2f);
+                        clampBubble(dm);
+                        wm.updateViewLayout(bubble, bubbleLp);
+                        downRawX = ev.getRawX();
+                        downRawY = ev.getRawY();
+                        downLpX = bubbleLp.x;
+                        downLpY = bubbleLp.y;
+                        return true;
+                    }
                 }
                 if (moved) {
                     bubbleLp.x = downLpX + (int) dx;
                     bubbleLp.y = downLpY + (int) dy;
+                    clampBubble(dm);
                     wm.updateViewLayout(bubble, bubbleLp);
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                if (bubble != null) {
+                    bubble.removeCallbacks(longPressRun);
+                }
                 if (!moved) {
-                    showPanel();
+                    if (!longPressFired) {
+                        showPanel();
+                    }
                 } else {
-                    prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
+                    int w = bubbleLp.width;
+                    if (bubbleLp.x <= dp(2)) {
+                        dock(0);
+                    } else if (bubbleLp.x + w >= dm.widthPixels - dp(2)) {
+                        dock(1);
+                    } else if (bubbleLp.x < dp(28)) {
+                        dock(0);
+                    } else if (bubbleLp.x + w > dm.widthPixels - dp(28)) {
+                        dock(1);
+                    } else {
+                        prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
+                    }
                 }
                 return true;
         }
         return false;
     }
 
+    // ---------------------------------------------------------------- quick add
+
     private void showPanel() {
+        hideListPanel();
         if (panel != null) {
             if (input != null) {
                 input.requestFocus();
@@ -199,7 +330,13 @@ public class FloatService extends Service implements View.OnTouchListener {
         panel = LayoutInflater.from(this).inflate(R.layout.overlay_panel, null);
         input = (EditText) panel.findViewById(R.id.qa_input);
         TextView project = (TextView) panel.findViewById(R.id.qa_project);
-        project.setText("→ " + prefs.projectTitle() + " · 回车保存");
+        project.setText("→ " + prefs.projectTitle());
+        TextView list = (TextView) panel.findViewById(R.id.qa_list);
+        list.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showListPanel();
+            }
+        });
         TextView cancel = (TextView) panel.findViewById(R.id.qa_cancel);
         cancel.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -345,6 +482,178 @@ public class FloatService extends Service implements View.OnTouchListener {
                     input.setEnabled(true);
                     input.requestFocus();
                 }
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- task list
+
+    private void showListPanel() {
+        hidePanel();
+        if (listPanel != null) {
+            loadList();
+            return;
+        }
+        listPanel = LayoutInflater.from(this).inflate(R.layout.overlay_list, null);
+        listRows = (LinearLayout) listPanel.findViewById(R.id.ls_rows);
+        listSub = (TextView) listPanel.findViewById(R.id.ls_sub);
+        TextView title = (TextView) listPanel.findViewById(R.id.ls_title);
+        title.setText(prefs.projectTitle());
+        TextView refresh = (TextView) listPanel.findViewById(R.id.ls_refresh);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                loadList();
+            }
+        });
+        TextView close = (TextView) listPanel.findViewById(R.id.ls_close);
+        close.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                hideListPanel();
+            }
+        });
+        listPanel.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent ev) {
+                if (ev.getAction() == MotionEvent.ACTION_OUTSIDE) {
+                    hideListPanel();
+                }
+                return false;
+            }
+        });
+
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                Build.VERSION.SDK_INT >= 26
+                        ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                        : WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.x = 0;
+        lp.y = dp(88);
+        wm.addView(listPanel, lp);
+        loadList();
+    }
+
+    private void hideListPanel() {
+        if (listPanel == null) {
+            return;
+        }
+        try {
+            wm.removeView(listPanel);
+        } catch (Exception ignored) {
+        }
+        listPanel = null;
+        listRows = null;
+        listSub = null;
+    }
+
+    private void loadList() {
+        if (listPanel == null) {
+            return;
+        }
+        listSub.setText("加载中…");
+        if (listRows != null) {
+            listRows.removeAllViews();
+        }
+        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), new Api.Cb<JSONArray>() {
+            public void ok(JSONArray arr) {
+                if (listPanel == null) {
+                    return;
+                }
+                renderTasks(arr);
+            }
+
+            public void fail(String err) {
+                if (listPanel == null) {
+                    return;
+                }
+                listSub.setText("加载失败：" + err);
+            }
+        });
+    }
+
+    private void renderTasks(JSONArray arr) {
+        if (listRows == null) {
+            return;
+        }
+        listRows.removeAllViews();
+        int n = arr.length();
+        for (int i = 0; i < n; i++) {
+            JSONObject t = arr.optJSONObject(i);
+            if (t == null) {
+                continue;
+            }
+            final long id = t.optLong("id");
+            String title = t.optString("title");
+            String due = t.optString("due");
+            int pri = t.optInt("priority", 0);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(6), 0, dp(6));
+
+            TextView check = new TextView(this);
+            check.setText("○");
+            check.setTextSize(16);
+            check.setTextColor(0xFF7C4DFF);
+            check.setPadding(0, 0, dp(10), 0);
+            check.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    markDone(id, row);
+                }
+            });
+            row.addView(check);
+
+            TextView tv = new TextView(this);
+            tv.setText(title);
+            tv.setTextSize(14);
+            tv.setTextColor(0xFF222222);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(tv);
+
+            if (pri > 0 || (due != null && !due.isEmpty())) {
+                TextView meta = new TextView(this);
+                StringBuilder sb = new StringBuilder();
+                if (due != null && !due.isEmpty()) {
+                    sb.append(due);
+                }
+                if (pri > 0) {
+                    if (sb.length() > 0) {
+                        sb.append(' ');
+                    }
+                    sb.append('!').append(pri);
+                }
+                meta.setText(sb.toString());
+                meta.setTextSize(11);
+                meta.setTextColor(0xFF888888);
+                meta.setPadding(dp(8), 0, 0, 0);
+                row.addView(meta);
+            }
+            listRows.addView(row);
+        }
+        listSub.setText("未完成 " + n + " 条 · 点 ○ 标完成");
+    }
+
+    private void markDone(final long id, final View rowView) {
+        Api.setTaskDone(prefs.server(), prefs.token(), id, new Api.Cb<Void>() {
+            public void ok(Void v) {
+                if (listRows != null) {
+                    try {
+                        listRows.removeView(rowView);
+                    } catch (Exception ignored) {
+                    }
+                    listSub.setText("未完成 " + listRows.getChildCount() + " 条 · 点 ○ 标完成");
+                }
+                Toast.makeText(FloatService.this, "已完成 ✓", Toast.LENGTH_SHORT).show();
+            }
+
+            public void fail(String err) {
+                Toast.makeText(FloatService.this, "标记失败：" + err, Toast.LENGTH_LONG).show();
             }
         });
     }

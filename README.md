@@ -8,6 +8,8 @@
 
 - 悬浮球（`TYPE_APPLICATION_OVERLAY`）常驻其他应用之上，可拖动，位置会记住
 - 点悬浮球 → 顶部弹出单行输入面板（自动弹键盘，不切换 App）→ 点「添加」（或输入法完成键）→ `PUT /api/v1/projects/{id}/tasks` 写入
+- 面板里点「列表」→ 弹出默认项目的**未完成待办**（`GET /api/v1/tasks?filter=project_id = <id> && done = false`），点前面的 ○ 直接标完成（`POST /api/v1/tasks/{id} {"done":true}`），可 ⟳ 刷新
+- **靠边隐藏**：把球拖到屏幕左右边缘松手 → 自动吸附收起成 22dp 宽、alpha 0.45 的小把手；单击把手 → 快速添加面板；**长按把手 → 展开回完整悬浮球**（从把手往屏内拖也能展开，但小米的边缘「返回」手势会抢走，所以用长按）
 - 输入里写 `!1`~`!5` 会带上优先级（如 `修路由器 !3`）
 - 设置页：服务器地址、API Token（掩码显示）、默认项目（下拉 + 可手填项目 ID）、开关悬浮球
 - 前台服务 + 常驻通知（Android 14+ `specialUse` FGS 类型）；重开 App 时若之前开着球会自动拉起（`bubbleWanted`）
@@ -51,12 +53,15 @@ adb shell am start -n io.github.yzzs.vikunjafloat/.MainActivity --es server http
 - 任务创建：`PUT /api/v1/projects/{id}/tasks`（**PUT，不是 POST**；POST 会 405） body `{"title":"…","priority":1..5}`。
 - 项目列表：`GET /api/v1/projects?per_page=200` 只返回 50 来个（缺 Inbox=1 等），但 `GET /api/v1/projects/{id}` 单查正常（200）→ App 的做法：配置里的默认项目如果不在列表中，单独 `getProject` 拉一次 title 再塞进下拉框；也可手填项目 ID。
 - 删除测试任务：`DELETE /api/v1/tasks/{id}`。
+- 未完成待办列表：`GET /api/v1/tasks?filter=<project_id = <id> && done = false>&per_page=50&sort_by=created&order_by=desc` → 200 任务数组（字段 `id/title/due_date/priority/done`）。
+- 标完成：`POST /api/v1/tasks/{id}` body `{"done":true}` → 200（`done_at` 被填）。
 
 ## 实测记录（2026-12-31，小米 17 Max HyperOS 3 / Android 17，1200×2608，density 480）
 
 - 悬浮球默认位置：`x=width-dp(56)-dp(8)`、`y=420px`；实际 frame 带状态栏偏移（`frame=[1008,564][1176,732]`，点中心约 `(1092,648)`）
 - 点球 → overlay 面板出现（白色圆角，`→ 默认项目 · 回车保存` + 取消/添加）→ **HyperOS 上 overlay 窗口能正常弹输入法** ✔
 - 输入文字 → 点「添加」→ `PUT` 成功 → Toast「已添加：… → 默认项目」→ 面板关闭；Vikunja 项目 查出新任务（测试用的 2979/2980 已软删）✔
+- v5/v6 新功能实测（12:28-12:45）：面板「列表」→ 列表窗口 `[0,408][1200,1545]`，标题「默认项目」、显示「未完成 50 条」，首行是测试任务 `float list probe`，还带 `!3` 优先级角标；点 ○ → `tasks.done=1`、`done_at` 填上，计数变 49 条 ✔；拖到右缘 → 窗口变 `(1134,422)(66x168)`、alpha 0.45 小把手 ✔；单击把手 → 输入面板照常弹出 ✔；长按 700ms → 回 `(1008,422)(168x168)` 完整球 ✔（`input swipe 1167 650 → 700 900` 会触发系统返回手势、直接回桌面，所以展开只能靠长按）。
 - 踩坑：① 中文输入法还在拼音 composing 时点「添加」，`getText()` 可能为空/带组合态，先选词上屏再点「添加」；② `adb shell input text` 注入的中文路径会带 `————` 前缀（adb 注入拼音组合残留），真实手输没这个问题；③ `etToken.setSingleLine(true)` 会覆盖密码 transformation，mask 要放在 setSingleLine/setText 之后；④ `am start --ei project 1` 是 int extra，手机会 `getLongExtra` 读不到（代码里加了 getIntExtra 兜底）。
 
 ## 代码结构
@@ -66,10 +71,11 @@ app/src/main/
   AndroidManifest.xml
   java/top/yzzs/vikunjafloat/
     MainActivity.java   # 设置页（代码拼 UI；Token 掩码；项目下拉 + ID 手填；自动加载项目）
-    FloatService.java   # 前台服务 + 悬浮球 + 输入面板（添加按钮 / IME action / 硬件回车）
-    Api.java            # HttpURLConnection：createTask(PUT) / listProjects / getProject
+    FloatService.java   # 前台服务 + 悬浮球（拖动/贴边收起/长按展开）+ 输入面板 + 待办列表面板
+    Api.java            # HttpURLConnection：createTask(PUT) / listTasks / setTaskDone / listProjects / getProject
     Prefs.java          # SharedPreferences
   res/layout/overlay_panel.xml
+  res/layout/overlay_list.xml
   res/drawable/{bubble_bg,panel_bg,ic_launcher,ic_stat}.xml
 scripts/build.sh        # aapt2 → javac → d8 → zipalign → apksigner（支持 VERSION_CODE/VERSION_NAME）
 scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在 ~/.config/vikunja-float/token）
@@ -80,4 +86,6 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - 只支持标题 + `!1`~`!5` 优先级，没实现 Quick Add Magic（日期、`+project`、`*label`）
 - 硬件 Enter 在中文输入法 composing 时被输入法吃掉、不会触发提交 → 主力路径是「添加」按钮（输入法「完成」键走 IME_ACTION_DONE 也会提交）
 - 悬浮球位置拖动后会写回 `Prefs.bubblePos`；prefs 不在导出范围（allowBackup=false）
+- 贴边把手里能安全拖拽的区域太小：HyperOS 右边缘约 48px 是系统返回手势区，从把手往内划会触发返回 → 展开请用**长按**；把手单击=打开输入面板
+- 「列表」窗口和输入面板都从顶部弹出且宽度铺满，打开时会把悬浮球盖在下面（先点 × 或外部收起）
 - 如果 MIUI 仍然回收服务：可把 `FloatService` 的 `START_STICKY` 保留 + 自启动 + 无省电限制；必要时由 cron/桌面快捷方式重新拉起
