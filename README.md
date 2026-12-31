@@ -127,4 +127,12 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
   - 自启动 → `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`（无系统 API 可查，只列出来提醒）
 - 状态判断：`Settings.canDrawOverlays`、`NotificationManager.areNotificationsEnabled()` + `reminders` 渠道 importance、`PowerManager.isIgnoringBatteryOptimizations(pkg)`、`Build.MANUFACTURER` 含 xiaomi/redmi/poco 才显示自启动行。
 - 刷新时机：`onResume`（从设置页返回自动刷新）、`onRequestPermissionsResult`、「重新检查」按钮；打开 App 时若还有缺项，`Toast` 一句「还有 N 项必要权限未开启，见页顶「权限检查」」；点「开启悬浮球」时若通知未开也提示一句。
-- 实测（小米 HyperOS / Android 17）：撤销 `POST_NOTIFICATIONS` → 卡片 `还缺 1 项 · 通知 ✗`，点「开启」系统不再弹窗而是直接落到 `AppNotificationSettingsActivity` ✔；`appops set ... SYSTEM_ALERT_WINDOW default` → 卡片 `悬浮窗 ✗`，点「开启」→ `OverlaySettingsActivity`（显示在其他应用上层）✔；电池优化点「开启」→ `com.miui.powercenter...PowerDetailActivity`（省电策略页），之后 `deviceidle whitelist` 出现该应用、卡片变 ✓ ✔；权限全开时卡片显示 `必要权限都已开启 ✓`，从设置页返回 `onResume` 自动刷新 ✔。
+- 实测（小米 HyperOS / Android 17）：撤销 `POST_NOTIFICATIONS` → 卡片 `还缺 1 项 · 通知 ✗`，点「开启」系统不再弹窗而是直接落到 `AppNotificationSettingsActivity` ✔；`appops set ... SYSTEM_ALERT_WINDOW disable` → 卡片 `悬浮窗 ✗`，点「开启」→ `OverlaySettingsActivity`（显示在其他应用上层）✔；电池优化点「开启」→ `com.miui.powercenter...PowerDetailActivity`（省电策略页），之后 `deviceidle whitelist` 出现该应用、卡片变 ✓ ✔；权限全开时卡片显示 `必要权限都已开启 ✓`，从设置页返回 `onResume` 自动刷新 ✔。
+
+## v15（2026-12-31）：待办页与设置页分开（汉堡菜单抽屉）
+
+- 主界面 = **待办列表**：顶栏 `☰` + `Vikunja 速记`，下面只有待办卡片（标题 + ⟳ + 未完成 N 条 + 列表行 → 详情/标完成）；权限缺失时在顶部显示一条橙色横幅 `⚠ 还缺 N 项权限，点这里去「设置」检查并开启 →`（全开时隐藏）。
+- 点 `☰` 从左侧滑出**抽屉菜单**（`FrameLayout` 叠层 + `scrim` 遮罩 + `TranslationAnimation`/`animate().translationX`，280dp 宽；无 DrawerLayout/AndroidX）：`待办列表`（当前）、`设置`（副标题显示缺几项权限）；点遮罩或选「待办列表」收起；点「设置」→ `showSettings()`。
+- `showSettings()` 是独立整页（`← 返回待办` + 标题 + 副标题），把权限检查、外观（深浅模式/主题色）、连接（服务器/Token/验证并加载）、默认项目、悬浮球、后台巡检全部搬进来；切换主题/主题色 `recreate()` 后用静态标志 `sRecreateToSettings` 回到设置页而不是跳回待办页。
+- 返回键：详情页 → 待办页；设置页 → 待办页；待办页 → 退出。
+- 实测：主界面只有列表 + ☰（截图确认）；点 ☰ 抽屉滑出（`菜单/待办列表/当前/设置`）；点设置进入设置页（权限检查卡 + 外观 + 连接 + 项目…）✔；在设置里切「浅色」recreate 后仍停在设置页 ✔；切回「跟随系统」→ 点「← 返回待办」→ 主界面列表照常加载 50 条 ✔。

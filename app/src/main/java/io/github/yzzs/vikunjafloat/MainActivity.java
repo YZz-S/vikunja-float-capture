@@ -27,6 +27,7 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.DatePicker;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
@@ -68,6 +69,12 @@ public class MainActivity extends Activity {
     private TextView listTitle;
     private LinearLayout permBox;
     private boolean notifPromptFromButton;
+    private FrameLayout rootFrame;
+    private View drawerScrim;
+    private LinearLayout drawerPanel;
+    private TextView permBanner;
+    private boolean inSettings;
+    private static boolean sRecreateToSettings;
 
     private final List<Long> ids = new ArrayList<>();
     private final List<String> titles = new ArrayList<>();
@@ -120,9 +127,13 @@ public class MainActivity extends Activity {
         }
 
         showMain();
+        if (sRecreateToSettings) {
+            sRecreateToSettings = false;
+            showSettings();
+        }
         int miss = missingCount();
         if (miss > 0) {
-            Toast.makeText(this, "还有 " + miss + " 项必要权限未开启，见页顶「权限检查」", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "还有 " + miss + " 项必要权限未开启，见菜单「设置」里的权限检查", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -132,6 +143,9 @@ public class MainActivity extends Activity {
         updateStatus();
         if (permBox != null) {
             refreshPermCard();
+        }
+        if (permBanner != null) {
+            refreshMainBanner();
         }
         // auto-start after the user comes back from the overlay-permission screen
         if (prefs.bubbleWanted() && Settings.canDrawOverlays(this) && !FloatService.running) {
@@ -144,6 +158,9 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (permBox != null) {
             refreshPermCard();
+        }
+        if (permBanner != null) {
+            refreshMainBanner();
         }
         if (requestCode == 7 && notifPromptFromButton) {
             notifPromptFromButton = false;
@@ -158,6 +175,10 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (dId > 0) {
+            showMain();
+            return;
+        }
+        if (inSettings) {
             showMain();
             return;
         }
@@ -462,12 +483,17 @@ public class MainActivity extends Activity {
         permBox.addView(row);
     }
 
-    // ---------------------------------------------------------------- main page
+    // ---------------------------------------------------------------- settings page
 
-    private void showMain() {
+    private void showSettings() {
         th = Ui.themed(this);
         dId = -1;
         dTask = null;
+        inSettings = true;
+        permBanner = null;
+        rootFrame = null;
+        drawerPanel = null;
+        drawerScrim = null;
         applySystemBars();
 
         ScrollView sv = new ScrollView(this);
@@ -480,8 +506,16 @@ public class MainActivity extends Activity {
         ll.setPadding(pad, dp(12), pad, dp(30));
         sv.addView(ll);
 
-        ll.addView(text("Vikunja 速记", 26, col(R.color.text_primary), true));
-        ll.addView(text("点悬浮球速记 · 列表里看详情 / 改提醒 / 标完成", 13, col(R.color.text_secondary), false));
+        TextView back = text("← 返回待办", 14, accent(), true);
+        back.setPadding(0, dp(6), 0, dp(10));
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showMain();
+            }
+        });
+        ll.addView(back);
+        ll.addView(text("设置", 24, col(R.color.text_primary), true));
+        ll.addView(text("权限 · 外观 · 连接 · 项目 · 悬浮球 · 后台巡检", 13, col(R.color.text_secondary), false));
 
         // ---- Card: 权限检查 ----
         LinearLayout cPerm = card();
@@ -510,31 +544,6 @@ public class MainActivity extends Activity {
         ll.addView(cPerm);
         refreshPermCard();
 
-        // ---- Card: 待办列表 ----
-        LinearLayout cList = card();
-        LinearLayout lh = new LinearLayout(this);
-        lh.setOrientation(LinearLayout.HORIZONTAL);
-        lh.setGravity(Gravity.CENTER_VERTICAL);
-        listTitle = text("待办 · " + prefs.projectTitle(), 15, col(R.color.text_primary), true);
-        listTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        lh.addView(listTitle);
-        TextView refresh = text("⟳", 20, accent(), false);
-        refresh.setPadding(dp(10), 0, dp(4), 0);
-        refresh.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                loadTasks();
-            }
-        });
-        lh.addView(refresh);
-        cList.addView(lh);
-        taskSub = text("", 12, col(R.color.text_secondary), false);
-        taskSub.setPadding(0, dp(2), 0, dp(2));
-        cList.addView(taskSub);
-        taskRows = new LinearLayout(this);
-        taskRows.setOrientation(LinearLayout.VERTICAL);
-        cList.addView(taskRows);
-        ll.addView(cList);
-
         // ---- Card: 外观 ----
         LinearLayout cTheme = card();
         cTheme.addView(label("深浅模式"));
@@ -548,6 +557,7 @@ public class MainActivity extends Activity {
             b.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     prefs.setThemeMode(mode);
+                    sRecreateToSettings = true;
                     recreate();
                 }
             });
@@ -581,6 +591,7 @@ public class MainActivity extends Activity {
             dot.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     prefs.setAccentIndex(idx);
+                    sRecreateToSettings = true;
                     recreate();
                 }
             });
@@ -656,7 +667,6 @@ public class MainActivity extends Activity {
                 save();
                 toast("已保存");
                 updateStatus();
-                loadTasks();
             }
         });
         ll.addView(c2);
@@ -729,7 +739,7 @@ public class MainActivity extends Activity {
         c4.addView(text("后台每 15 分钟检查一次：任务到点提醒（优先用任务提醒，否则用到期时间）+ 每天指定时间汇总今日到期 / 已过期数量。", 11, col(R.color.text_tertiary), false));
         ll.addView(c4);
 
-        TextView ft = text("v10 · 主题可切换 · 通知巡检", 11, col(R.color.text_tertiary), false);
+        TextView ft = text("v15 · 改完点「← 返回待办」看列表", 11, col(R.color.text_tertiary), false);
         ft.setGravity(Gravity.CENTER);
         ft.setPadding(0, dp(18), 0, 0);
         ll.addView(ft);
@@ -739,10 +749,220 @@ public class MainActivity extends Activity {
 
         if (prefs.token().length() > 8) {
             loadProjects();
-            loadTasks();
-        } else if (taskSub != null) {
-            taskSub.setText("填好 API Token 后点 ⟳ 加载待办");
         }
+    }
+
+    // ---------------------------------------------------------------- main page (待办)
+
+    private void showMain() {
+        th = Ui.themed(this);
+        dId = -1;
+        dTask = null;
+        inSettings = false;
+        permBox = null;
+        drawerPanel = null;
+        drawerScrim = null;
+        applySystemBars();
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(col(R.color.app_bg));
+        rootFrame = root;
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(col(R.color.app_bg));
+        sv.setFillViewport(true);
+        sv.setOnApplyWindowInsetsListener(insetsListener());
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        ll.setPadding(pad, dp(10), pad, dp(30));
+        sv.addView(ll);
+        root.addView(sv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // header: ☰ + title
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ham = text("☰", 24, col(R.color.text_primary), false);
+        ham.setPadding(0, dp(2), dp(16), dp(2));
+        ham.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                openDrawer();
+            }
+        });
+        headRow.addView(ham);
+        TextView title = text("Vikunja 速记", 24, col(R.color.text_primary), true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        headRow.addView(title);
+        ll.addView(headRow);
+        ll.addView(text("点悬浮球速记 · 列表里看详情 / 改提醒 / 标完成", 13, col(R.color.text_secondary), false));
+
+        // 权限缺失横幅（完整检查在设置页）
+        permBanner = text("", 12, WARN_COLOR, false);
+        permBanner.setPadding(dp(10), dp(9), dp(10), dp(9));
+        permBanner.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showSettings();
+            }
+        });
+        ll.addView(permBanner);
+        refreshMainBanner();
+
+        // ---- Card: 待办列表 ----
+        LinearLayout cList = card();
+        LinearLayout lh = new LinearLayout(this);
+        lh.setOrientation(LinearLayout.HORIZONTAL);
+        lh.setGravity(Gravity.CENTER_VERTICAL);
+        listTitle = text("待办 · " + prefs.projectTitle(), 15, col(R.color.text_primary), true);
+        listTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        lh.addView(listTitle);
+        TextView refresh = text("⟳", 20, accent(), false);
+        refresh.setPadding(dp(10), 0, dp(4), 0);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                loadTasks();
+            }
+        });
+        lh.addView(refresh);
+        cList.addView(lh);
+        taskSub = text("", 12, col(R.color.text_secondary), false);
+        taskSub.setPadding(0, dp(2), 0, dp(2));
+        cList.addView(taskSub);
+        taskRows = new LinearLayout(this);
+        taskRows.setOrientation(LinearLayout.VERTICAL);
+        cList.addView(taskRows);
+        ll.addView(cList);
+
+        TextView ft = text("v15 · 点 ☰ 进入设置（权限检查 / 外观 / 连接 / 项目 / 后台巡检）", 11, col(R.color.text_tertiary), false);
+        ft.setGravity(Gravity.CENTER);
+        ft.setPadding(0, dp(18), 0, 0);
+        ll.addView(ft);
+
+        setContentView(root);
+
+        if (prefs.server().isEmpty() || prefs.token().length() <= 8) {
+            taskSub.setText("还没有配置服务器/Token：点 ☰ → 设置 里填");
+        } else {
+            loadTasks();
+        }
+    }
+
+    private void refreshMainBanner() {
+        if (permBanner == null) {
+            return;
+        }
+        int miss = missingCount();
+        if (miss > 0) {
+            permBanner.setVisibility(View.VISIBLE);
+            permBanner.setBackground(rounded(0x22FF8A00, 10));
+            permBanner.setPadding(dp(10), dp(9), dp(10), dp(9));
+            permBanner.setText("⚠ 还缺 " + miss + " 项权限，点这里去「设置」检查并开启 →");
+        } else {
+            permBanner.setVisibility(View.GONE);
+        }
+    }
+
+    // ---------------------------------------------------------------- drawer menu
+
+    private void openDrawer() {
+        if (rootFrame == null || drawerPanel != null) {
+            return;
+        }
+        final int w = dp(280);
+        View scrim = new View(this);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                closeDrawer();
+            }
+        });
+        drawerScrim = scrim;
+        rootFrame.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(col(R.color.surface));
+        panel.setBackground(bg);
+        panel.setClickable(true);
+        panel.setPadding(dp(18), dp(24), dp(18), dp(18));
+        panel.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    top = insets.getInsets(WindowInsets.Type.systemBars()).top;
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                }
+                v.setPadding(dp(18), Math.max(dp(24), top + dp(10)), dp(18), dp(18));
+                return insets;
+            }
+        });
+        drawerPanel = panel;
+
+        panel.addView(text("菜单", 12, col(R.color.text_tertiary), false));
+        menuItem("待办列表", "当前", new View.OnClickListener() {
+            public void onClick(View v) {
+                closeDrawer();
+            }
+        });
+        int miss = missingCount();
+        menuItem("设置", miss > 0 ? "缺 " + miss + " 项权限" : "权限 · 外观 · 连接 · 项目 · 悬浮球 · 后台巡检",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        closeDrawer();
+                        showSettings();
+                    }
+                });
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.MATCH_PARENT);
+        lp.gravity = Gravity.LEFT;
+        rootFrame.addView(panel, lp);
+        panel.setTranslationX(-w);
+        panel.animate().translationX(0).setDuration(180).start();
+    }
+
+    private void menuItem(String title, String sub, View.OnClickListener click) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setPadding(dp(10), dp(12), dp(10), dp(12));
+        item.setBackground(rounded(accentSoft(), 12));
+        item.setOnClickListener(click);
+        item.addView(text(title, 16, col(R.color.text_primary), true));
+        if (sub != null && !sub.isEmpty()) {
+            item.addView(text(sub, 11, col(R.color.text_tertiary), false));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        drawerPanel.addView(item, lp);
+    }
+
+    private void closeDrawer() {
+        final LinearLayout panel = drawerPanel;
+        final View scrim = drawerScrim;
+        if (panel == null) {
+            return;
+        }
+        drawerPanel = null;
+        drawerScrim = null;
+        panel.animate().translationX(-(panel.getWidth() > 0 ? panel.getWidth() : dp(280)))
+                .setDuration(150)
+                .withEndAction(new Runnable() {
+                    public void run() {
+                        if (rootFrame != null) {
+                            rootFrame.removeView(panel);
+                            if (scrim != null) {
+                                rootFrame.removeView(scrim);
+                            }
+                        }
+                    }
+                }).start();
     }
 
     // ---------------------------------------------------------------- task list
@@ -1135,6 +1355,9 @@ public class MainActivity extends Activity {
     }
 
     private void save() {
+        if (etServer == null || etToken == null) {
+            return;
+        }
         String server = etServer.getText().toString().trim();
         String token = etToken.getText().toString().trim();
         long pid = prefs.projectId();
