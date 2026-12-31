@@ -117,3 +117,14 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - **后台巡检 + 每日汇总**：`Watcher.schedule()` 用 `AlarmManager.setInexactRepeating` 每 15 分钟发 `CheckReceiver`；`CheckReceiver` 在 `BOOT_COMPLETED` 重新 arm；每次 `Api.listTasksBlocking` 拉未完成后：① 每日 `HH:mm`（默认 09:00，可在 App 设）发「今日待办：今天到期 X 条 · 已过期 Y 条」BigText 汇总（`lastSummaryDate` 当日只发一次）；② 对 `reminders[0].reminder`（没有就用 `due_date`）落点在 `[t0, t0+20min)` 的任务发「⏰ 标题 · 到点提醒 HH:mm」，并用 `notified` set（`id@remAt`）去重。两个通知渠道 `reminders` / `summary`（IMPORTANCE_HIGH）。
 - 实测：主界面 inset 后标题不再被 HyperOS 胶囊遮挡 ✔；详情页改优先级(1)+日期(2026-12-31 09:00)+提醒(到期时)点保存 → API 读回 `priority=1, due=…+08:00, reminders=[{relative_period:0, relative_to:due_date}]` ✔；广播 `am broadcast -n .CheckReceiver -a io.github.yzzs.vikunjafloat.CHECK` → `dumpsys notification` 见 summary 通知「今天到期 0 条 · 已过期 1 条」✔；把测试任务 due 设到 80s 后等时再广播 → 见 `channel=reminders` 通知「⏰ probe detail edit v10 / 到点提醒 13:52」✔；浅色/蓝色主题截图确认卡片白底深字、圆圈/刷新图标变蓝 ✔；测试任务 2996 已 `DELETE`。
 - 没做 / 待确认：**超级岛 / 焦点通知**——普通三方 App 只能走 NotificationChannel，没有公开的焦点通知 API（未验证，先按普通高优先级通知做）；**应用图标自定义**（activity-alias 多图标方案）还没实现。
+
+## v14（2026-12-31）：权限检查卡片
+
+- 主界面顶部新增**权限检查**卡片：逐项显示 `悬浮窗（显示在其他应用上层）` / `通知（到点提醒 / 每日汇总）` / `电池优化 / 省电策略（无限制）`（小米设备额外显示 `自启动（HyperOS 需手动确认）`）的 ✓/✗，缺项右侧有「开启」按钮：
+  - 悬浮窗 → `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`（`package:` URI）
+  - 通知 → API 33+ 先 `requestPermissions(POST_NOTIFICATIONS)`；被系统静默拒绝（用户拒绝过）则在 `onRequestPermissionsResult` 里直接打开 `Settings.ACTION_APP_NOTIFICATION_SETTINGS`；已授权时点它打开同一页
+  - 电池优化 → `Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`（小米会落到自带「电量详情 / 省电策略」页，选「无限制」后 `isIgnoringBatteryOptimizations` 变 true）；失败退回 `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`
+  - 自启动 → `Settings.ACTION_APPLICATION_DETAILS_SETTINGS`（无系统 API 可查，只列出来提醒）
+- 状态判断：`Settings.canDrawOverlays`、`NotificationManager.areNotificationsEnabled()` + `reminders` 渠道 importance、`PowerManager.isIgnoringBatteryOptimizations(pkg)`、`Build.MANUFACTURER` 含 xiaomi/redmi/poco 才显示自启动行。
+- 刷新时机：`onResume`（从设置页返回自动刷新）、`onRequestPermissionsResult`、「重新检查」按钮；打开 App 时若还有缺项，`Toast` 一句「还有 N 项必要权限未开启，见页顶「权限检查」」；点「开启悬浮球」时若通知未开也提示一句。
+- 实测（小米 HyperOS / Android 17）：撤销 `POST_NOTIFICATIONS` → 卡片 `还缺 1 项 · 通知 ✗`，点「开启」系统不再弹窗而是直接落到 `AppNotificationSettingsActivity` ✔；`appops set ... SYSTEM_ALERT_WINDOW default` → 卡片 `悬浮窗 ✗`，点「开启」→ `OverlaySettingsActivity`（显示在其他应用上层）✔；电池优化点「开启」→ `com.miui.powercenter...PowerDetailActivity`（省电策略页），之后 `deviceidle whitelist` 出现该应用、卡片变 ✓ ✔；权限全开时卡片显示 `必要权限都已开启 ✓`，从设置页返回 `onResume` 自动刷新 ✔。

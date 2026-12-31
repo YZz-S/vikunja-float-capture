@@ -2,6 +2,8 @@ package io.github.yzzs.vikunjafloat;
 
 import android.app.Activity;
 import android.app.DatePickerDialog;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -12,6 +14,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -63,6 +66,8 @@ public class MainActivity extends Activity {
     private LinearLayout taskRows;
     private TextView taskSub;
     private TextView listTitle;
+    private LinearLayout permBox;
+    private boolean notifPromptFromButton;
 
     private final List<Long> ids = new ArrayList<>();
     private final List<String> titles = new ArrayList<>();
@@ -115,15 +120,38 @@ public class MainActivity extends Activity {
         }
 
         showMain();
+        int miss = missingCount();
+        if (miss > 0) {
+            Toast.makeText(this, "还有 " + miss + " 项必要权限未开启，见页顶「权限检查」", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         updateStatus();
+        if (permBox != null) {
+            refreshPermCard();
+        }
         // auto-start after the user comes back from the overlay-permission screen
         if (prefs.bubbleWanted() && Settings.canDrawOverlays(this) && !FloatService.running) {
             startBubbleNow();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (permBox != null) {
+            refreshPermCard();
+        }
+        if (requestCode == 7 && notifPromptFromButton) {
+            notifPromptFromButton = false;
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!granted && !notifEnabled()) {
+                // 系统不再弹窗（用户拒绝过）→ 直接带去应用的通知设置页
+                openNotifSettings();
+            }
         }
     }
 
@@ -285,6 +313,155 @@ public class MainActivity extends Activity {
         decor.setSystemUiVisibility(flags);
     }
 
+    // ---------------------------------------------------------------- permission check
+
+    private static final int WARN_COLOR = 0xFFFF8A00;
+    private static final int OK_COLOR = 0xFF2E9E5B;
+
+    private boolean notifEnabled() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null || !nm.areNotificationsEnabled()) {
+            return false;
+        }
+        NotificationChannel ch = nm.getNotificationChannel(Watcher.CH_REMIND_ID);
+        return ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    private boolean batteryOk() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private boolean isXiaomi() {
+        String m = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase(Locale.US);
+        return m.contains("xiaomi") || m.contains("redmi") || m.contains("poco");
+    }
+
+    private void openNotifSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(i);
+        } catch (Exception e) {
+            openAppDetails();
+        }
+    }
+
+    private void openAppDetails() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            toast("无法打开应用信息：" + e.getMessage());
+        }
+    }
+
+    private int missingCount() {
+        return (Settings.canDrawOverlays(this) ? 0 : 1)
+                + (notifEnabled() ? 0 : 1)
+                + (batteryOk() ? 0 : 1);
+    }
+
+    private void refreshPermCard() {
+        if (permBox == null) {
+            return;
+        }
+        permBox.removeAllViews();
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean notif = notifEnabled();
+        boolean batt = batteryOk();
+        boolean xiaomi = isXiaomi();
+
+        int missing = (overlay ? 0 : 1) + (notif ? 0 : 1) + (batt ? 0 : 1);
+        TextView head = text(missing > 0
+                        ? "还缺 " + missing + " 项权限，点「开启」去设置，回来会自动刷新"
+                        : "必要权限都已开启 ✓",
+                13, missing > 0 ? WARN_COLOR : OK_COLOR, missing > 0);
+        head.setPadding(0, dp(6), 0, dp(4));
+        permBox.addView(head);
+
+        permRow("悬浮窗（显示在其他应用上层）", Boolean.valueOf(overlay), "开启", new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    toast("无法打开悬浮窗设置：" + e.getMessage());
+                }
+            }
+        });
+        permRow("通知（到点提醒 / 每日汇总）", Boolean.valueOf(notif), "开启", new View.OnClickListener() {
+            public void onClick(View v) {
+                if (Build.VERSION.SDK_INT >= 33
+                        && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                        != PackageManager.PERMISSION_GRANTED) {
+                    notifPromptFromButton = true;
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+                } else {
+                    openNotifSettings();
+                }
+            }
+        });
+        permRow("电池优化 / 省电策略（无限制）", Boolean.valueOf(batt), "开启", new View.OnClickListener() {
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    } catch (Exception e2) {
+                        toast("无法打开电池优化设置：" + e2.getMessage());
+                    }
+                }
+            }
+        });
+        if (xiaomi) {
+            permRow("自启动（HyperOS 需手动确认）", null, "去确认", new View.OnClickListener() {
+                public void onClick(View v) {
+                    openAppDetails();
+                }
+            });
+        }
+
+        if (missing > 0 && tvStatus != null) {
+            // 启动时在状态行里也点一句，防止用户没注意到上面的卡片
+            tvStatus.setText("还有 " + missing + " 项权限未开启，见顶部「权限检查」");
+        }
+    }
+    // (updateStatus 会在 showMain 之后覆盖状态行，缺权限的提醒以顶部卡片 + 启动 Toast 为准)
+
+    private void permRow(String label, Boolean ok, String actionText, View.OnClickListener click) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(7), 0, dp(1));
+
+        boolean okVal = ok != null && ok.booleanValue();
+        String mark = ok == null ? "•" : (okVal ? "✓" : "✗");
+        int markColor = ok == null ? col(R.color.text_tertiary) : (okVal ? OK_COLOR : WARN_COLOR);
+        TextView mk = text(mark, 14, markColor, true);
+        mk.setPadding(0, 0, dp(8), 0);
+        row.addView(mk);
+
+        TextView lb = text(label, 13, col(R.color.text_primary), false);
+        lb.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(lb);
+
+        if (ok == null || !okVal) {
+            TextView btn = pill(actionText, ok != null && !okVal);
+            btn.setTextSize(12);
+            btn.setPadding(dp(12), dp(5), dp(12), dp(5));
+            btn.setOnClickListener(click);
+            row.addView(btn);
+        } else {
+            TextView st = text("已开启", 11, col(R.color.text_tertiary), false);
+            row.addView(st);
+        }
+        permBox.addView(row);
+    }
+
     // ---------------------------------------------------------------- main page
 
     private void showMain() {
@@ -305,6 +482,33 @@ public class MainActivity extends Activity {
 
         ll.addView(text("Vikunja 速记", 26, col(R.color.text_primary), true));
         ll.addView(text("点悬浮球速记 · 列表里看详情 / 改提醒 / 标完成", 13, col(R.color.text_secondary), false));
+
+        // ---- Card: 权限检查 ----
+        LinearLayout cPerm = card();
+        LinearLayout ph = new LinearLayout(this);
+        ph.setOrientation(LinearLayout.HORIZONTAL);
+        ph.setGravity(Gravity.CENTER_VERTICAL);
+        TextView pTitle = text("权限检查", 15, col(R.color.text_primary), true);
+        pTitle.setLayoutParams(new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        ph.addView(pTitle);
+        TextView recheck = pill("重新检查", false);
+        recheck.setTextSize(12);
+        recheck.setPadding(dp(12), dp(5), dp(12), dp(5));
+        recheck.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                refreshPermCard();
+                updateStatus();
+                toast("已重新检查权限");
+            }
+        });
+        ph.addView(recheck);
+        cPerm.addView(ph);
+        permBox = new LinearLayout(this);
+        permBox.setOrientation(LinearLayout.VERTICAL);
+        cPerm.addView(permBox);
+        ll.addView(cPerm);
+        refreshPermCard();
 
         // ---- Card: 待办列表 ----
         LinearLayout cList = card();
@@ -1056,6 +1260,9 @@ public class MainActivity extends Activity {
                 toast("无法打开权限页：" + e.getMessage());
             }
             return;
+        }
+        if (!notifEnabled()) {
+            Toast.makeText(this, "提醒：通知权限未开，到点提醒 / 每日汇总不会显示", Toast.LENGTH_LONG).show();
         }
         startBubbleNow();
     }

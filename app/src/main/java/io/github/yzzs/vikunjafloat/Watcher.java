@@ -24,6 +24,7 @@ final class Watcher {
     static final String ACTION_CHECK = "io.github.yzzs.vikunjafloat.CHECK";
     private static final long INTERVAL_MS = 15 * 60 * 1000L;
     private static final String CH_REMIND = "reminders";
+    static final String CH_REMIND_ID = CH_REMIND;
     private static final String CH_SUMMARY = "summary";
     private static final int SUMMARY_ID = 4242;
 
