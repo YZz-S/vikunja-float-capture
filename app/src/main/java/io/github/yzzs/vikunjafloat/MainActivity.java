@@ -1,11 +1,13 @@
 package io.github.yzzs.vikunjafloat;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
@@ -378,9 +380,14 @@ public class MainActivity extends Activity {
     }
 
     private int missingCount() {
-        return (Settings.canDrawOverlays(this) ? 0 : 1)
+        int n = (Settings.canDrawOverlays(this) ? 0 : 1)
                 + (notifEnabled() ? 0 : 1)
                 + (batteryOk() ? 0 : 1);
+        if (XiaomiFocus.supportedPlatform(this) && XiaomiFocus.promotionPageAvailable(this)
+                && !XiaomiFocus.islandAvailable(this)) {
+            n++;
+        }
+        return n;
     }
 
     private void refreshPermCard() {
@@ -423,6 +430,26 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        if (XiaomiFocus.supportedPlatform(this)) {
+            boolean islandOk = XiaomiFocus.islandAvailable(this);
+            permRow("超级岛 / 实时活动（到点提醒）", Boolean.valueOf(islandOk), "开启", new View.OnClickListener() {
+                public void onClick(View v) {
+                    boolean opened = false;
+                    if (XiaomiFocus.promotionPageAvailable(MainActivity.this)) {
+                        try {
+                            Intent i = new Intent(XiaomiFocus.ACTION_PROMOTION_SETTINGS);
+                            i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                            startActivity(i);
+                            opened = true;
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (!opened) {
+                        openNotifSettings();
+                    }
+                }
+            });
+        }
         permRow("电池优化 / 省电策略（无限制）", Boolean.valueOf(batt), "开启", new View.OnClickListener() {
             public void onClick(View v) {
                 try {
@@ -752,6 +779,77 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void showProjectChooser() {
+        if (prefs.server().isEmpty() || prefs.token().isEmpty()) {
+            toast("先在「设置」里填服务器地址和 API Token");
+            return;
+        }
+        toast("加载项目列表…");
+        Api.listProjects(prefs.server(), prefs.token(), new Api.Cb<JSONArray>() {
+            @Override
+            public void ok(JSONArray arr) {
+                final List<Long> pids = new ArrayList<>();
+                final List<String> ptitles = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) {
+                        continue;
+                    }
+                    pids.add(o.optLong("id"));
+                    ptitles.add(o.optString("title"));
+                }
+                final long cur = prefs.projectId();
+                if (cur > 0 && !pids.contains(Long.valueOf(cur))) {
+                    Api.getProject(prefs.server(), prefs.token(), cur, new Api.Cb<JSONObject>() {
+                        @Override
+                        public void ok(JSONObject o) {
+                            pids.add(o.optLong("id", cur));
+                            ptitles.add(o.optString("title", "ID " + cur));
+                            showProjectDialog(pids, ptitles, cur);
+                        }
+
+                        @Override
+                        public void fail(String err) {
+                            showProjectDialog(pids, ptitles, cur);
+                        }
+                    });
+                } else {
+                    showProjectDialog(pids, ptitles, cur);
+                }
+            }
+
+            @Override
+            public void fail(String err) {
+                toast("项目加载失败：" + err);
+            }
+        });
+    }
+
+    private void showProjectDialog(final List<Long> pids, final List<String> ptitles, long cur) {
+        if (pids.isEmpty()) {
+            toast("没有可用项目");
+            return;
+        }
+        int sel = pids.indexOf(Long.valueOf(cur));
+        String[] names = ptitles.toArray(new String[0]);
+        AlertDialog.Builder b = new AlertDialog.Builder(dialogCtx());
+        b.setTitle("切换项目");
+        b.setSingleChoiceItems(names, sel, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface dialog, int which) {
+                String pt = ptitles.get(which);
+                prefs.save(prefs.server(), prefs.token(), pids.get(which), pt);
+                dialog.dismiss();
+                if (listTitle != null) {
+                    listTitle.setText("待办 · " + pt + " ▾");
+                }
+                toast("已切到：" + pt);
+                loadTasks();
+            }
+        });
+        b.setNegativeButton("取消", null);
+        b.show();
+    }
+
     // ---------------------------------------------------------------- main page (待办)
 
     private void showMain() {
@@ -815,9 +913,14 @@ public class MainActivity extends Activity {
         LinearLayout lh = new LinearLayout(this);
         lh.setOrientation(LinearLayout.HORIZONTAL);
         lh.setGravity(Gravity.CENTER_VERTICAL);
-        listTitle = text("待办 · " + prefs.projectTitle(), 15, col(R.color.text_primary), true);
+        listTitle = text("待办 · " + prefs.projectTitle() + " ▾", 15, col(R.color.text_primary), true);
         listTitle.setLayoutParams(new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        listTitle.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showProjectChooser();
+            }
+        });
         lh.addView(listTitle);
         TextView refresh = text("⟳", 20, accent(), false);
         refresh.setPadding(dp(10), 0, dp(4), 0);

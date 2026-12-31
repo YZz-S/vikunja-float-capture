@@ -136,3 +136,13 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - `showSettings()` 是独立整页（`← 返回待办` + 标题 + 副标题），把权限检查、外观（深浅模式/主题色）、连接（服务器/Token/验证并加载）、默认项目、悬浮球、后台巡检全部搬进来；切换主题/主题色 `recreate()` 后用静态标志 `sRecreateToSettings` 回到设置页而不是跳回待办页。
 - 返回键：详情页 → 待办页；设置页 → 待办页；待办页 → 退出。
 - 实测：主界面只有列表 + ☰（截图确认）；点 ☰ 抽屉滑出（`菜单/待办列表/当前/设置`）；点设置进入设置页（权限检查卡 + 外观 + 连接 + 项目…）✔；在设置里切「浅色」recreate 后仍停在设置页 ✔；切回「跟随系统」→ 点「← 返回待办」→ 主界面列表照常加载 50 条 ✔。
+
+## v16（2026-12-31）：悬浮面板回列表 + 项目切换 + 超级岛/焦点通知
+
+- **悬浮输入面板带回「列表」**：面板底排 `→ <项目>` 右侧加 `列表` 按钮 → 打开 `overlay_list` 悬浮列表窗（`未完成 N 条 · 点 ○ 完成 · ＋子 加子任务`，`⟳` 刷新、`×` 关闭），列表跟当前默认项目；列表里「＋子」恢复可用（添加时 `PUT /tasks/{parent}/relations {relation_kind:subtask}`，面板项目行显示 `↳ 子任务 · <父>`）。
+- **App 内待办清单可切换项目**：卡片标题 `待办 · <项目> ▾` 可点 → 拉 `Api.listProjects` 弹「切换项目」单选对话框（当前项目不在列表时用 `getProject` 补一条）→ 选中后 `prefs.save(...)` 并刷新列表。
+- **超级岛 / 焦点通知**（参考 `ccch1mneyyy/dsh-Go` 的 `XiaomiFocus.kt`，MIT）：
+  - 新 `XiaomiFocus.java`：① HyperOS 焦点模板 `miui.focus.param`（`param_v2`: `protocol`/`business`/`ticker`/`aodTitle`/`param_island` big+small/`baseInfo`）+ `miui.focus.pics`（`miui.focus.pic_icon`）；是否可行用 `contentResolver.call("content://miui.statusbar.notification.public", "canShowFocus", …)` 查询；② Android 16+ 实时活动（promoted ongoing）：`addExtras("android.requestPromotedOngoing"=true)` + `setShortCriticalText` + `ProgressStyle`，是否可行用 `NotificationManager.canPostPromotedNotifications()`；manifest 加 `POST_PROMOTED_NOTIFICATIONS`。
+  - `Watcher.notifyReminder` 在 `XiaomiFocus.islandAvailable(c)` 时 `.setOngoing(true)` / `.setAutoCancel(false)` 并加上述 extras；不可用时仍旧发普通可清除通知。
+  - 权限检查卡在 Android 16+ 或 HyperOS（`notification_focus_protocol>=1`）时多一行「超级岛 / 实时活动（到点提醒）」；`islandAvailable` 时 ✓ 已开启；否则「开启」→ 尝试 `android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS`（带 `EXTRA_APP_PACKAGE`），无该页则落应用通知设置。
+  - 实测（HyperOS 4.0 / Android 17）：测试任务到期 ~80s 后广播 → `dumpsys notification` 该通知 `flags=ONGOING_EVENT|PROMOTED_ONGOING … focusType=PARAMS`；状态栏超级岛出现本应用图标小胶囊（另一 App 的快递岛占着主岛，所以本 App 显示为旁边圆形小胶囊）✔；权限检查卡该行显示 `✓ 已开启`；测试任务已删、通知已划掉。

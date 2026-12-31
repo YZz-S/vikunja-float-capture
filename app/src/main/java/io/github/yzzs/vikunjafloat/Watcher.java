@@ -7,6 +7,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -195,12 +196,27 @@ final class Watcher {
         if (nm == null) {
             return;
         }
+        String fullTitle = "⏰ " + title;
+        String sub = "到点提醒 · " + when;
+        boolean island = XiaomiFocus.islandAvailable(c);
         Notification.Builder b = new Notification.Builder(c, CH_REMIND)
                 .setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("⏰ " + title)
-                .setContentText("到点提醒 · " + when)
-                .setAutoCancel(true)
+                .setContentTitle(fullTitle)
+                .setContentText(sub)
+                .setAutoCancel(!island)
+                .setOngoing(island)
                 .setContentIntent(openApp(c));
+        if (island) {
+            XiaomiFocus.decorate(c, b, "vikunja_reminder", "待办", fullTitle, sub);
+            if (Build.VERSION.SDK_INT >= 36 && XiaomiFocus.promotedAllowed(c)) {
+                try {
+                    Notification.ProgressStyle ps = new Notification.ProgressStyle();
+                    ps.setProgressIndeterminate(true);
+                    b.setStyle(ps);
+                } catch (Exception ignored) {
+                }
+            }
+        }
         nm.notify(id, b.build());
     }
 }

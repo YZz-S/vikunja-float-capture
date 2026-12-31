@@ -421,7 +421,15 @@ public class FloatService extends Service implements View.OnTouchListener {
         styleChip(chipPri);
         styleChip(chipRem);
         TextView project = (TextView) panel.findViewById(R.id.qa_project);
-        project.setText("→ " + prefs.projectTitle());
+        project.setText(optParentId > 0
+                ? "↳ 子任务 · " + optParentTitle
+                : "→ " + prefs.projectTitle());
+        TextView listBtn = (TextView) panel.findViewById(R.id.qa_list);
+        listBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showListPanel();
+            }
+        });
         TextView cancel = (TextView) panel.findViewById(R.id.qa_cancel);
         cancel.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -605,10 +613,27 @@ public class FloatService extends Service implements View.OnTouchListener {
         input.setEnabled(false);
         Api.createTask(prefs.server(), prefs.token(), prefs.projectId(), title, priority,
                 dueIso, reminderOffset, 0L, 0, new Api.Cb<Long>() {
-                    public void ok(Long id) {
-                        Toast.makeText(FloatService.this,
-                                "已添加：" + title + "  →  " + prefs.projectTitle() + meta, Toast.LENGTH_SHORT).show();
-                        hidePanel();
+                    public void ok(final Long id) {
+                        if (optParentId > 0 && id != null && id > 0) {
+                            final long parent = optParentId;
+                            Api.addSubtask(prefs.server(), prefs.token(), parent, id, new Api.Cb<Void>() {
+                                public void ok(Void v) {
+                                    Toast.makeText(FloatService.this,
+                                            "已添加子任务：" + title + " ↳ " + optParentTitle + meta, Toast.LENGTH_SHORT).show();
+                                    hidePanel();
+                                }
+
+                                public void fail(String err) {
+                                    Toast.makeText(FloatService.this,
+                                            "任务已建，但挂子任务失败：" + err, Toast.LENGTH_LONG).show();
+                                    hidePanel();
+                                }
+                            });
+                        } else {
+                            Toast.makeText(FloatService.this,
+                                    "已添加：" + title + "  →  " + prefs.projectTitle() + meta, Toast.LENGTH_SHORT).show();
+                            hidePanel();
+                        }
                     }
 
                     public void fail(String err) {
@@ -619,6 +644,11 @@ public class FloatService extends Service implements View.OnTouchListener {
                         }
                     }
                 });
+    }
+
+    private int tcol(int id) {
+        Context c = th != null ? th : this;
+        return c.getColor(id);
     }
 
     private String buildMetaSuffix() {
@@ -640,7 +670,7 @@ public class FloatService extends Service implements View.OnTouchListener {
             loadList();
             return;
         }
-        listPanel = LayoutInflater.from(this).inflate(R.layout.overlay_list, null);
+        listPanel = LayoutInflater.from(th != null ? th : this).inflate(R.layout.overlay_list, null);
         listRows = (LinearLayout) listPanel.findViewById(R.id.ls_rows);
         listSub = (TextView) listPanel.findViewById(R.id.ls_sub);
         TextView title = (TextView) listPanel.findViewById(R.id.ls_title);
@@ -744,7 +774,7 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView check = new TextView(this);
             check.setText("○");
             check.setTextSize(16);
-            check.setTextColor(getColor(R.color.accent));
+            check.setTextColor(Ui.accent(this));
             check.setPadding(0, 0, dp(10), 0);
             check.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -756,7 +786,7 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView tv = new TextView(this);
             tv.setText(title);
             tv.setTextSize(14);
-            tv.setTextColor(getColor(R.color.text_primary));
+            tv.setTextColor(tcol(R.color.text_primary));
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -765,7 +795,7 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView subAdd = new TextView(this);
             subAdd.setText("＋子");
             subAdd.setTextSize(12);
-            subAdd.setTextColor(getColor(R.color.accent));
+            subAdd.setTextColor(Ui.accent(this));
             subAdd.setPadding(dp(6), dp(4), dp(6), dp(4));
             subAdd.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -789,13 +819,13 @@ public class FloatService extends Service implements View.OnTouchListener {
                 }
                 meta.setText(sb.toString());
                 meta.setTextSize(11);
-                meta.setTextColor(getColor(R.color.text_tertiary));
+                meta.setTextColor(tcol(R.color.text_tertiary));
                 meta.setPadding(dp(8), 0, 0, 0);
                 row.addView(meta);
             }
             listRows.addView(row);
             View div = new View(this);
-            div.setBackgroundColor(getColor(R.color.divider));
+            div.setBackgroundColor(tcol(R.color.divider));
             listRows.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         }
         listSub.setText("未完成 " + n + " 条 · 点 ○ 完成 · ＋子 加子任务");
