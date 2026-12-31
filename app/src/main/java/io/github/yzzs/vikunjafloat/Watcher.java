@@ -176,6 +176,12 @@ final class Watcher {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** Post a sample 到点提醒 through the same path as real reminders (设置 → 通知测试). */
+    static void sendTestReminder(Context ctx) {
+        ensureChannels(ctx);
+        notifyReminder(ctx, 5233, "通知测试 · 待办提醒", "测试");
+    }
+
     private static void notifySummary(Context c, int dueToday, int overdue, String detail) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) {

@@ -146,3 +146,8 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
   - `Watcher.notifyReminder` 在 `XiaomiFocus.islandAvailable(c)` 时 `.setOngoing(true)` / `.setAutoCancel(false)` 并加上述 extras；不可用时仍旧发普通可清除通知。
   - 权限检查卡在 Android 16+ 或 HyperOS（`notification_focus_protocol>=1`）时多一行「超级岛 / 实时活动（到点提醒）」；`islandAvailable` 时 ✓ 已开启；否则「开启」→ 尝试 `android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS`（带 `EXTRA_APP_PACKAGE`），无该页则落应用通知设置。
   - 实测（HyperOS 4.0 / Android 17）：测试任务到期 ~80s 后广播 → `dumpsys notification` 该通知 `flags=ONGOING_EVENT|PROMOTED_ONGOING … focusType=PARAMS`；状态栏超级岛出现本应用图标小胶囊（另一 App 的快递岛占着主岛，所以本 App 显示为旁边圆形小胶囊）✔；权限检查卡该行显示 `✓ 已开启`；测试任务已删、通知已划掉。
+
+## v17（2026-12-31）：通知测试按钮
+
+- 设置 →「后台巡检与每日汇总」卡新增 `通知测试` 小节 + `发送测试通知` 按钮：`Watcher.sendTestReminder(ctx)` 走与真实到点提醒完全相同的路径（channel `reminders`、固定 id `5233`、经 `XiaomiFocus.decorate` + `ProgressStyle`/`setShortCriticalText`，超级岛可用时 `.setOngoing(true)`），点后 Toast「已发送测试通知（超级岛可用 / 普通通知）」。
+- 实测（HyperOS 4.0 / Android 17）：点按钮 → `dumpsys notification` 见 `id=5233 … flags=ONGOING_EVENT|PROMOTED_ONGOING … focusType=PARAMS` ✔；当时超级岛主位被系统「日程」胶囊占着，屏幕顶部未显示本应用胶囊；通知栏可见「⏰ 通知测试 · 待办提醒 / 到点提醒 · 测试」，已划掉清理 ✔。

@@ -763,6 +763,18 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        c4.addView(label("通知测试"));
+        TextView testNotif = pill("发送测试通知", true);
+        LinearLayout.LayoutParams lpW4 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpW4.topMargin = dp(8);
+        c4.addView(testNotif, lpW4);
+        testNotif.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Watcher.sendTestReminder(MainActivity.this);
+                toast("已发送测试通知（" + (XiaomiFocus.islandAvailable(MainActivity.this) ? "超级岛可用" : "普通通知") + "）");
+            }
+        });
         c4.addView(text("后台每 15 分钟检查一次：任务到点提醒（优先用任务提醒，否则用到期时间）+ 每天指定时间汇总今日到期 / 已过期数量。", 11, col(R.color.text_tertiary), false));
         ll.addView(c4);
 
