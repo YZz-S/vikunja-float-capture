@@ -172,17 +172,16 @@ public class FloatService extends Service implements View.OnTouchListener {
         docked = prefs.docked();
         dockSide = prefs.dockSide();
         if (docked) {
-            bubbleLp.width = dp(22);
-            bubbleLp.height = dp(56);
-            bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - dp(22);
+            bubbleLp.width = dp(16);
+            bubbleLp.height = dp(52);
+            bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - dp(16);
             bubbleLp.y = prefs.bubbleY();
-            tv.setTextSize(18);
-            tv.setAlpha(0.45f);
+            applyDockLook(tv, true);
         } else {
             int savedX = prefs.bubbleX();
             bubbleLp.x = savedX >= 0 ? savedX : dm.widthPixels - dp(56) - dp(8);
             bubbleLp.y = prefs.bubbleY();
-            tv.setTextSize(26);
+            applyDockLook(tv, false);
         }
 
         wm.addView(bubble, bubbleLp);
@@ -205,22 +204,42 @@ public class FloatService extends Service implements View.OnTouchListener {
         }
     }
 
-    /** Collapse the bubble into a slim translucent handle at the given screen edge. */
+    /** Collapse the bubble into a slim, frosted-glass rounded bar at the given screen edge. */
     private void dock(int side) {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         docked = true;
         dockSide = side;
-        bubbleLp.width = dp(22);
-        bubbleLp.height = dp(56);
-        bubbleLp.x = side == 0 ? 0 : dm.widthPixels - dp(22);
+        bubbleLp.width = dp(16);
+        bubbleLp.height = dp(52);
+        bubbleLp.x = side == 0 ? 0 : dm.widthPixels - dp(16);
         if (bubble instanceof TextView) {
-            ((TextView) bubble).setTextSize(18);
+            applyDockLook((TextView) bubble, true);
         }
-        bubble.setAlpha(0.45f);
         wm.updateViewLayout(bubble, bubbleLp);
         prefs.setDock(true, side);
         prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
         Toast.makeText(this, "已靠边收起 · 长按展开，单击快速添加", Toast.LENGTH_SHORT).show();
+    }
+
+    /** Docked look: transparent rounded rectangle + faint chevron; normal look: purple circle + "+". */
+    private void applyDockLook(TextView tv, boolean dockedLook) {
+        if (dockedLook) {
+            tv.setText(dockSide == 0 ? "‹" : "›");
+            tv.setTextSize(14);
+            tv.setTextColor(0x66FFFFFF);
+            tv.setBackgroundResource(R.drawable.dock_bg);
+            if (Build.VERSION.SDK_INT >= 21) {
+                tv.setElevation(0f);
+            }
+        } else {
+            tv.setText("＋");
+            tv.setTextSize(26);
+            tv.setTextColor(0xFFFFFFFF);
+            tv.setBackgroundResource(R.drawable.bubble_bg);
+            if (Build.VERSION.SDK_INT >= 21) {
+                tv.setElevation(dp(6));
+            }
+        }
     }
 
     /** Long-press on the docked handle → expand back to the full bubble, slightly inside the edge. */
@@ -239,9 +258,8 @@ public class FloatService extends Service implements View.OnTouchListener {
         bubbleLp.width = dp(56);
         bubbleLp.height = dp(56);
         if (bubble instanceof TextView) {
-            ((TextView) bubble).setTextSize(26);
+            applyDockLook((TextView) bubble, false);
         }
-        bubble.setAlpha(1f);
         prefs.setDock(false, dockSide);
     }
 
