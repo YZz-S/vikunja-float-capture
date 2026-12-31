@@ -1,45 +1,85 @@
 package io.github.yzzs.vikunjafloat;
 
 import android.app.Activity;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.method.PasswordTransformationMethod;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
+import android.widget.DatePicker;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.TimePicker;
 import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
-/** Settings screen: server + API token + default project + bubble on/off. */
+/** Main screen: task list, task detail/edit, appearance, connection & bubble settings. */
 public class MainActivity extends Activity {
 
+    private static final String[] PRI_LABELS = FloatService.PRI_LABELS;
+    private static final String[] REM_LABELS = FloatService.REM_LABELS;
+    private static final int[] REM_OFFSETS = FloatService.REM_OFFSETS;
+    private static final String[] REP_LABELS = FloatService.REP_LABELS;
+    private static final long[] REP_SECONDS = FloatService.REP_SECONDS;
+    private static final int[] REP_MODES = FloatService.REP_MODES;
+
     private Prefs prefs;
+    private Context th;
+
     private EditText etServer;
     private EditText etToken;
     private EditText etProjectId;
     private Spinner spProjects;
     private TextView tvStatus;
 
+    private LinearLayout taskRows;
+    private TextView taskSub;
+    private TextView listTitle;
+
     private final List<Long> ids = new ArrayList<>();
     private final List<String> titles = new ArrayList<>();
+
+    // detail page state
+    private long dId = -1;
+    private JSONObject dTask;
+    private String dTitleText = "";
+    private EditText dTitle;
+    private int dPri;
+    private TextView dPriChip;
+    private Calendar dDue;
+    private TextView dDueLabel;
+    private int dRemIdx;
+    private TextView dRemChip;
+    private int dRepIdx;
+    private TextView dRepChip;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,17 +106,15 @@ public class MainActivity extends Activity {
             }
         }
 
-        buildUi();
-        updateStatus();
+        Watcher.ensureChannels(this);
+        Watcher.schedule(this);
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
         }
 
-        if (prefs.token().length() > 8) {
-            loadProjects();
-        }
+        showMain();
     }
 
     @Override
@@ -89,12 +127,41 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override
+    public void onBackPressed() {
+        if (dId > 0) {
+            showMain();
+            return;
+        }
+        super.onBackPressed();
+    }
+
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     private int col(int id) {
-        return getColor(id);
+        return th.getColor(id);
+    }
+
+    private int accent() {
+        return Ui.accent(this);
+    }
+
+    private int accentSoft() {
+        return Ui.accentSoft(th);
+    }
+
+    private int accentText() {
+        return Ui.accentText(th);
+    }
+
+    private GradientDrawable rounded(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
+        g.setColor(color);
+        return g;
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
@@ -118,7 +185,12 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackgroundResource(R.drawable.panel_bg);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dp(18));
+        bg.setColor(col(R.color.surface));
+        bg.setStroke(dp(1), col(R.color.divider));
+        c.setBackground(bg);
         c.setPadding(dp(16), dp(14), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -129,7 +201,7 @@ public class MainActivity extends Activity {
 
     private EditText input(String value, int inputType, boolean password) {
         EditText e = new EditText(this);
-        e.setBackgroundResource(R.drawable.input_bg);
+        e.setBackground(rounded(col(R.color.input_bg), 12));
         e.setText(value);
         e.setInputType(inputType);
         e.setSingleLine(true);
@@ -151,29 +223,174 @@ public class MainActivity extends Activity {
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(14), dp(11), dp(14), dp(11));
         if (primary) {
-            b.setBackgroundResource(R.drawable.btn_primary);
-            b.setTextColor(col(R.color.accent_on));
+            b.setBackground(rounded(accent(), 22));
+            b.setTextColor(Ui.accentOn());
         } else {
-            b.setBackgroundResource(R.drawable.chip_bg);
-            b.setTextColor(col(R.color.chip_text));
+            b.setBackground(rounded(accentSoft(), 14));
+            b.setTextColor(accentText());
         }
         return b;
     }
 
-    private void buildUi() {
+    private TextView chip(String s) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(13);
+        t.setTextColor(accentText());
+        t.setBackground(rounded(accentSoft(), 14));
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
+        return t;
+    }
+
+    private View.OnApplyWindowInsetsListener insetsListener() {
+        return new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                int top;
+                int bottom;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets b = insets.getInsets(WindowInsets.Type.systemBars());
+                    top = b.top;
+                    bottom = b.bottom;
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                }
+                v.setPadding(0, top, 0, bottom);
+                return insets;
+            }
+        };
+    }
+
+    private void applySystemBars() {
+        boolean dark = Ui.isNight(this);
+        int bg = col(R.color.app_bg);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        View decor = getWindow().getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (dark) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            } else {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (dark) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+        }
+        decor.setSystemUiVisibility(flags);
+    }
+
+    // ---------------------------------------------------------------- main page
+
+    private void showMain() {
+        th = Ui.themed(this);
+        dId = -1;
+        dTask = null;
+        applySystemBars();
+
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(col(R.color.app_bg));
         sv.setFillViewport(true);
+        sv.setOnApplyWindowInsetsListener(insetsListener());
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
         int pad = dp(16);
-        ll.setPadding(pad, dp(32), pad, dp(30));
+        ll.setPadding(pad, dp(12), pad, dp(30));
         sv.addView(ll);
 
         ll.addView(text("Vikunja 速记", 26, col(R.color.text_primary), true));
-        ll.addView(text("点悬浮球快速记待办 · 看列表 · 标完成；拖到屏幕边缘可收起", 13, col(R.color.text_secondary), false));
+        ll.addView(text("点悬浮球速记 · 列表里看详情 / 改提醒 / 标完成", 13, col(R.color.text_secondary), false));
 
-        // ---- Card 1: 连接 ----
+        // ---- Card: 待办列表 ----
+        LinearLayout cList = card();
+        LinearLayout lh = new LinearLayout(this);
+        lh.setOrientation(LinearLayout.HORIZONTAL);
+        lh.setGravity(Gravity.CENTER_VERTICAL);
+        listTitle = text("待办 · " + prefs.projectTitle(), 15, col(R.color.text_primary), true);
+        listTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        lh.addView(listTitle);
+        TextView refresh = text("⟳", 20, accent(), false);
+        refresh.setPadding(dp(10), 0, dp(4), 0);
+        refresh.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                loadTasks();
+            }
+        });
+        lh.addView(refresh);
+        cList.addView(lh);
+        taskSub = text("", 12, col(R.color.text_secondary), false);
+        taskSub.setPadding(0, dp(2), 0, dp(2));
+        cList.addView(taskSub);
+        taskRows = new LinearLayout(this);
+        taskRows.setOrientation(LinearLayout.VERTICAL);
+        cList.addView(taskRows);
+        ll.addView(cList);
+
+        // ---- Card: 外观 ----
+        LinearLayout cTheme = card();
+        cTheme.addView(label("深浅模式"));
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] themeLabels = {"跟随系统", "浅色", "深色"};
+        final int curTheme = prefs.themeMode();
+        for (int i = 0; i < 3; i++) {
+            TextView b = pill(themeLabels[i], i == curTheme);
+            final int mode = i;
+            b.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    prefs.setThemeMode(mode);
+                    recreate();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) {
+                lp.leftMargin = dp(6);
+            }
+            themeRow.addView(b, lp);
+        }
+        cTheme.addView(themeRow);
+
+        cTheme.addView(label("主题色"));
+        LinearLayout accentRow = new LinearLayout(this);
+        accentRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int curAccent = prefs.accentIndex();
+        for (int i = 0; i < Ui.ACCENTS.length; i++) {
+            final int idx = i;
+            TextView dot = new TextView(this);
+            dot.setText(Ui.ACCENT_NAMES[i]);
+            dot.setTextSize(12);
+            dot.setGravity(Gravity.CENTER);
+            dot.setTextColor(0xFFFFFFFF);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.RECTANGLE);
+            g.setCornerRadius(dp(12));
+            g.setColor(Ui.ACCENTS[i]);
+            dot.setBackground(g);
+            dot.setPadding(0, dp(9), 0, dp(9));
+            dot.setAlpha(i == curAccent ? 1.0f : 0.45f);
+            dot.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    prefs.setAccentIndex(idx);
+                    recreate();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) {
+                lp.leftMargin = dp(6);
+            }
+            accentRow.addView(dot, lp);
+        }
+        cTheme.addView(accentRow);
+        ll.addView(cTheme);
+
+        // ---- Card: 连接 ----
         LinearLayout c1 = card();
         c1.addView(label("服务器地址"));
         etServer = input(prefs.server(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, false);
@@ -195,17 +412,18 @@ public class MainActivity extends Activity {
         });
         ll.addView(c1);
 
-        // ---- Card 2: 默认项目 ----
+        // ---- Card: 默认项目 ----
         LinearLayout c2 = card();
         c2.addView(label("默认项目"));
         LinearLayout spRow = new LinearLayout(this);
         spRow.setOrientation(LinearLayout.HORIZONTAL);
         spRow.setGravity(Gravity.CENTER_VERTICAL);
-        spRow.setBackgroundResource(R.drawable.input_bg);
-        spRow.setPadding(dp(4), dp(2), dp(10), dp(2));
+        spRow.setBackground(rounded(col(R.color.input_bg), 12));
+        spRow.setPadding(dp(4), dp(2), dp(10), dp(8));
         spProjects = new Spinner(this);
         spProjects.setBackgroundColor(0x00000000);
-        spRow.addView(spProjects, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        spRow.addView(spProjects, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView arrow = text("▾", 14, col(R.color.text_tertiary), false);
         arrow.setPadding(0, 0, dp(2), 0);
         spRow.addView(arrow);
@@ -233,11 +451,12 @@ public class MainActivity extends Activity {
                 save();
                 toast("已保存");
                 updateStatus();
+                loadTasks();
             }
         });
         ll.addView(c2);
 
-        // ---- Card 3: 悬浮球 ----
+        // ---- Card: 悬浮球 ----
         LinearLayout c3 = card();
         c3.addView(label("悬浮球"));
         LinearLayout row = new LinearLayout(this);
@@ -248,7 +467,8 @@ public class MainActivity extends Activity {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         half1.rightMargin = dp(8);
         row.addView(on, half1);
-        row.addView(off, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(off, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         on.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 enableBubble();
@@ -268,13 +488,438 @@ public class MainActivity extends Activity {
                 11, col(R.color.text_tertiary), false));
         ll.addView(c3);
 
-        TextView ft = text("v9 · 跟随系统深色模式", 11, col(R.color.text_tertiary), false);
+        // ---- Card: 后台提醒 ----
+        LinearLayout c4 = card();
+        c4.addView(label("后台巡检与每日汇总"));
+        final boolean[] watcherOn = {prefs.watcher()};
+        TextView watchBtn = pill("后台巡检：开", false);
+        c4.addView(watchBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        watchBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                watcherOn[0] = !watcherOn[0];
+                prefs.setWatcher(watcherOn[0]);
+                ((TextView) v).setText(watcherOn[0] ? "后台巡检：开" : "后台巡检：关");
+            }
+        });
+        c4.addView(label("每日汇总时间（24 小时制 HH:mm）"));
+        final EditText dailyIn = input(prefs.dailyTime(), InputType.TYPE_CLASS_TEXT, false);
+        c4.addView(dailyIn);
+        TextView dailySave = pill("保存汇总时间", false);
+        LinearLayout.LayoutParams lpW3 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpW3.topMargin = dp(10);
+        c4.addView(dailySave, lpW3);
+        dailySave.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                String t = dailyIn.getText().toString().trim();
+                if (t.length() == 5 && t.charAt(2) == ':' ) {
+                    prefs.setDailyTime(t);
+                    toast("每日汇总时间：" + t);
+                } else {
+                    toast("格式应为 HH:mm，例如 09:00");
+                }
+            }
+        });
+        c4.addView(text("后台每 15 分钟检查一次：任务到点提醒（优先用任务提醒，否则用到期时间）+ 每天指定时间汇总今日到期 / 已过期数量。", 11, col(R.color.text_tertiary), false));
+        ll.addView(c4);
+
+        TextView ft = text("v10 · 主题可切换 · 通知巡检", 11, col(R.color.text_tertiary), false);
         ft.setGravity(Gravity.CENTER);
         ft.setPadding(0, dp(18), 0, 0);
         ll.addView(ft);
 
         setContentView(sv);
+        updateStatus();
+
+        if (prefs.token().length() > 8) {
+            loadProjects();
+            loadTasks();
+        } else if (taskSub != null) {
+            taskSub.setText("填好 API Token 后点 ⟳ 加载待办");
+        }
     }
+
+    // ---------------------------------------------------------------- task list
+
+    private void loadTasks() {
+        if (taskSub == null) {
+            return;
+        }
+        if (prefs.token().length() <= 8) {
+            taskSub.setText("填好 API Token 后加载");
+            return;
+        }
+        taskSub.setText("加载中…");
+        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), new Api.Cb<JSONArray>() {
+            @Override
+            public void ok(JSONArray arr) {
+                if (taskRows != null) {
+                    renderTasks(arr);
+                }
+            }
+
+            @Override
+            public void fail(String err) {
+                if (taskSub != null) {
+                    taskSub.setText("加载失败：" + err);
+                }
+            }
+        });
+    }
+
+    private void renderTasks(JSONArray arr) {
+        taskRows.removeAllViews();
+        int n = arr.length();
+        for (int i = 0; i < n; i++) {
+            final JSONObject t = arr.optJSONObject(i);
+            if (t == null) {
+                continue;
+            }
+            final long id = t.optLong("id");
+            String title = t.optString("title");
+            String due = t.optString("due");
+            int pri = t.optInt("priority", 0);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+
+            TextView check = text("○", 16, accent(), false);
+            check.setPadding(0, 0, dp(10), 0);
+            check.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    markDone(id, row);
+                }
+            });
+            row.addView(check);
+
+            TextView tv = text(title, 15, col(R.color.text_primary), false);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(tv);
+
+            if (pri > 0 || !due.isEmpty()) {
+                TextView meta = text((due.isEmpty() ? "" : due + " ") + (pri > 0 ? "!" + pri : ""),
+                        11, col(R.color.text_tertiary), false);
+                meta.setPadding(dp(8), 0, dp(2), 0);
+                row.addView(meta);
+            }
+            TextView arrow = text("›", 18, col(R.color.text_tertiary), false);
+            arrow.setPadding(dp(4), 0, 0, 0);
+            row.addView(arrow);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    openDetail(t);
+                }
+            });
+            taskRows.addView(row);
+            View div = new View(this);
+            div.setBackgroundColor(col(R.color.divider));
+            taskRows.addView(div, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+        }
+        taskSub.setText("未完成 " + n + " 条 · 点一行看详情 / 改提醒 · 点 ○ 标完成");
+    }
+
+    private void markDone(long id, final View row) {
+        Api.setTaskDone(prefs.server(), prefs.token(), id, new Api.Cb<Void>() {
+            @Override
+            public void ok(Void v) {
+                try {
+                    taskRows.removeView(row);
+                } catch (Exception ignored) {
+                }
+                toast("已完成 ✓");
+            }
+
+            @Override
+            public void fail(String err) {
+                toast("标记失败：" + err);
+            }
+        });
+    }
+
+    // ---------------------------------------------------------------- detail page
+
+    private Calendar parseIsoCal(String s) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
+            f.setTimeZone(TimeZone.getDefault());
+            Calendar c = Calendar.getInstance();
+            c.setTime(f.parse(s));
+            return c;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void openDetail(JSONObject t) {
+        dTask = t;
+        dId = t.optLong("id");
+        dTitleText = t.optString("title");
+        dPri = t.optInt("priority", 0);
+        String dueAt = t.optString("due_at", "");
+        dDue = dueAt.isEmpty() ? null : parseIsoCal(dueAt);
+        dRemIdx = 0;
+        if (t.optBoolean("has_rem", false)) {
+            int off = t.optInt("rem_off", 0);
+            dRemIdx = 1;
+            for (int i = 1; i < REM_OFFSETS.length; i++) {
+                if (REM_OFFSETS[i] == off) {
+                    dRemIdx = i;
+                    break;
+                }
+            }
+        }
+        dRepIdx = 0;
+        long ra = t.optLong("repeat_after", 0);
+        int rm = t.optInt("repeat_mode", 0);
+        for (int i = 1; i < REP_SECONDS.length; i++) {
+            if (REP_SECONDS[i] == ra && REP_MODES[i] == rm) {
+                dRepIdx = i;
+                break;
+            }
+        }
+        showDetail();
+    }
+
+    private Context dialogCtx() {
+        boolean dark = Ui.isNight(this);
+        return new ContextThemeWrapper(this, dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    private String dueText() {
+        if (dDue == null) {
+            return "无到期时间";
+        }
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        return f.format(dDue.getTime());
+    }
+
+    private void refreshDueLabel() {
+        if (dDueLabel != null) {
+            dDueLabel.setText(dueText());
+        }
+    }
+
+    private void showDetail() {
+        th = Ui.themed(this);
+        applySystemBars();
+
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(col(R.color.app_bg));
+        sv.setFillViewport(true);
+        sv.setOnApplyWindowInsetsListener(insetsListener());
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        ll.setPadding(pad, dp(12), pad, dp(30));
+        sv.addView(ll);
+
+        TextView back = text("← 返回列表", 14, accent(), true);
+        back.setPadding(0, dp(6), 0, dp(10));
+        back.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showMain();
+            }
+        });
+        ll.addView(back);
+        ll.addView(text("任务详情", 24, col(R.color.text_primary), true));
+
+        LinearLayout c = card();
+        c.addView(label("标题"));
+        dTitle = input(dTitleText, InputType.TYPE_CLASS_TEXT, false);
+        c.addView(dTitle);
+
+        c.addView(label("优先级"));
+        dPriChip = chip("优先级 · " + PRI_LABELS[dPri]);
+        dPriChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dPri = (dPri + 1) % PRI_LABELS.length;
+                dPriChip.setText("优先级 · " + PRI_LABELS[dPri]);
+            }
+        });
+        c.addView(dPriChip);
+
+        c.addView(label("到期时间"));
+        dDueLabel = text(dueText(), 14, col(R.color.text_primary), false);
+        c.addView(dDueLabel);
+        LinearLayout dueRow = new LinearLayout(this);
+        dueRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView pickDate = pill("选日期", false);
+        TextView pickTime = pill("选时间", false);
+        TextView clearDue = pill("清除", false);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp1.rightMargin = dp(6);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp2.rightMargin = dp(6);
+        dueRow.addView(pickDate, lp1);
+        dueRow.addView(pickTime, lp2);
+        dueRow.addView(clearDue, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams lpRow = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpRow.topMargin = dp(4);
+        c.addView(dueRow, lpRow);
+        pickDate.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Calendar base = dDue != null ? dDue : Calendar.getInstance();
+                DatePickerDialog dlg = new DatePickerDialog(dialogCtx(), new DatePickerDialog.OnDateSetListener() {
+                    public void onDateSet(DatePicker view, int year, int month, int dayOfMonth) {
+                        if (dDue == null) {
+                            dDue = Calendar.getInstance();
+                            dDue.set(Calendar.HOUR_OF_DAY, 9);
+                            dDue.set(Calendar.MINUTE, 0);
+                        }
+                        dDue.set(Calendar.YEAR, year);
+                        dDue.set(Calendar.MONTH, month);
+                        dDue.set(Calendar.DAY_OF_MONTH, dayOfMonth);
+                        dDue.set(Calendar.SECOND, 0);
+                        dDue.set(Calendar.MILLISECOND, 0);
+                        refreshDueLabel();
+                    }
+                }, base.get(Calendar.YEAR), base.get(Calendar.MONTH), base.get(Calendar.DAY_OF_MONTH));
+                dlg.show();
+            }
+        });
+        pickTime.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Calendar base = dDue != null ? dDue : Calendar.getInstance();
+                TimePickerDialog dlg = new TimePickerDialog(dialogCtx(), new TimePickerDialog.OnTimeSetListener() {
+                    public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
+                        if (dDue == null) {
+                            dDue = Calendar.getInstance();
+                        }
+                        dDue.set(Calendar.HOUR_OF_DAY, hourOfDay);
+                        dDue.set(Calendar.MINUTE, minute);
+                        dDue.set(Calendar.SECOND, 0);
+                        dDue.set(Calendar.MILLISECOND, 0);
+                        refreshDueLabel();
+                    }
+                }, base.get(Calendar.HOUR_OF_DAY), base.get(Calendar.MINUTE), true);
+                dlg.show();
+            }
+        });
+        clearDue.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dDue = null;
+                refreshDueLabel();
+            }
+        });
+
+        c.addView(label("提醒（相对到期时间）"));
+        dRemChip = chip("提醒 · " + REM_LABELS[dRemIdx]);
+        dRemChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dRemIdx = (dRemIdx + 1) % REM_LABELS.length;
+                dRemChip.setText("提醒 · " + REM_LABELS[dRemIdx]);
+            }
+        });
+        c.addView(dRemChip);
+
+        c.addView(label("重复"));
+        dRepChip = chip("重复 · " + REP_LABELS[dRepIdx]);
+        dRepChip.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dRepIdx = (dRepIdx + 1) % REP_LABELS.length;
+                dRepChip.setText("重复 · " + REP_LABELS[dRepIdx]);
+            }
+        });
+        c.addView(dRepChip);
+
+        TextView save = pill("保存修改", true);
+        LinearLayout.LayoutParams lpSave = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpSave.topMargin = dp(16);
+        c.addView(save, lpSave);
+        save.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                saveDetail();
+            }
+        });
+
+        TextView done = pill("标记完成", false);
+        LinearLayout.LayoutParams lpDone = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpDone.topMargin = dp(8);
+        c.addView(done, lpDone);
+        done.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                Api.setTaskDone(prefs.server(), prefs.token(), dId, new Api.Cb<Void>() {
+                    @Override
+                    public void ok(Void x) {
+                        toast("已完成 ✓");
+                        showMain();
+                    }
+
+                    @Override
+                    public void fail(String err) {
+                        toast("标记失败：" + err);
+                    }
+                });
+            }
+        });
+        ll.addView(c);
+
+        setContentView(sv);
+    }
+
+    private void saveDetail() {
+        if (dTitle == null) {
+            return;
+        }
+        String title = dTitle.getText().toString().trim();
+        if (title.isEmpty()) {
+            toast("标题不能为空");
+            return;
+        }
+        if (dRemIdx > 0 && dDue == null) {
+            toast("无到期时间，提醒已忽略");
+        }
+        try {
+            JSONObject body = new JSONObject();
+            body.put("title", title);
+            body.put("priority", dPri);
+            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
+            iso.setTimeZone(TimeZone.getDefault());
+            body.put("due_date", dDue == null ? "0001-01-01T00:00:00Z" : iso.format(dDue.getTime()));
+            body.put("repeat_after", REP_SECONDS[dRepIdx]);
+            body.put("repeat_mode", REP_MODES[dRepIdx]);
+            JSONArray rems = new JSONArray();
+            if (dDue != null && dRemIdx > 0) {
+                JSONObject r = new JSONObject();
+                r.put("relative_to", "due_date");
+                r.put("relative_period", REM_OFFSETS[dRemIdx]);
+                rems.put(r);
+            }
+            body.put("reminders", rems);
+            Api.updateTask(prefs.server(), prefs.token(), dId, body, new Api.Cb<Void>() {
+                @Override
+                public void ok(Void v) {
+                    toast("已保存");
+                    showMain();
+                }
+
+                @Override
+                public void fail(String err) {
+                    toast("保存失败：" + err);
+                }
+            });
+        } catch (Exception e) {
+            toast("保存失败：" + e.getMessage());
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
 
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
@@ -291,7 +936,7 @@ public class MainActivity extends Activity {
                 pid = Long.parseLong(pidStr);
             } catch (Exception ignored) {
             }
-        } else {
+        } else if (spProjects != null) {
             int pos = spProjects.getSelectedItemPosition();
             if (pos >= 0 && pos < ids.size()) {
                 pid = ids.get(pos);
@@ -303,11 +948,17 @@ public class MainActivity extends Activity {
             ptitle = titles.get(idx);
         }
         prefs.save(server, token, pid, ptitle);
+        if (listTitle != null) {
+            listTitle.setText("待办 · " + ptitle);
+        }
     }
 
     private void bindProjects(long selectId) {
+        if (spProjects == null) {
+            return;
+        }
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                MainActivity.this, R.layout.spinner_item, titles);
+                th, R.layout.spinner_item, titles);
         adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
         spProjects.setAdapter(adapter);
         int sel = ids.indexOf(Long.valueOf(selectId));
@@ -321,12 +972,16 @@ public class MainActivity extends Activity {
             }
         }
         String title = sel >= 0 && sel < titles.size() ? titles.get(sel) : String.valueOf(selectId);
-        tvStatus.setText("已连接 ✓ 共 " + ids.size() + " 个项目（默认 " + title + "）");
+        if (tvStatus != null) {
+            tvStatus.setText("已连接 ✓ 共 " + ids.size() + " 个项目（默认 " + title + "）");
+        }
         save(); // persist the resolved project title/id so the bubble panel shows the right name
     }
 
     private void loadProjects() {
-        tvStatus.setText("连接中…");
+        if (tvStatus != null) {
+            tvStatus.setText("连接中…");
+        }
         Api.listProjects(prefs.server(), prefs.token(), new Api.Cb<JSONArray>() {
             @Override
             public void ok(JSONArray arr) {
@@ -344,7 +999,9 @@ public class MainActivity extends Activity {
                 if (cur > 0 && !ids.contains(Long.valueOf(cur))) {
                     // The list endpoint doesn't return every project (e.g. Inbox / 默认项目) —
                     // fetch the configured default project by id so it can be selected/kept.
-                    tvStatus.setText("项目列表里没有 ID " + cur + "，单独拉取…");
+                    if (tvStatus != null) {
+                        tvStatus.setText("项目列表里没有 ID " + cur + "，单独拉取…");
+                    }
                     Api.getProject(prefs.server(), prefs.token(), cur, new Api.Cb<JSONObject>() {
                         @Override
                         public void ok(JSONObject o) {
@@ -365,7 +1022,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void fail(String err) {
-                tvStatus.setText("连接失败：" + err);
+                if (tvStatus != null) {
+                    tvStatus.setText("连接失败：" + err);
+                }
             }
         });
     }

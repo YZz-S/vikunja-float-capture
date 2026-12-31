@@ -101,3 +101,13 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - 贴边把手里能安全拖拽的区域太小：HyperOS 右边缘约 48px 是系统返回手势区，从把手往内划会触发返回 → 展开请用**长按**；把手单击=打开输入面板
 - 「列表」窗口和输入面板都从顶部弹出且宽度铺满，打开时会把悬浮球盖在下面（先点 × 或外部收起）
 - 如果 MIUI 仍然回收服务：可把 `FloatService` 的 `START_STICKY` 保留 + 自启动 + 无省电限制；必要时由 cron/桌面快捷方式重新拉起
+
+## v11（2026-12-31）：设置搬进 App + 主题自定义 + 后台提醒
+
+- **主界面换成待办列表 + 任务详情**：`MainActivity` 首页第一张卡是默认项目的未完成待办（`未完成 N 条`，点一行 → 详情页；点 ○ → 标完成）。详情页可改标题、优先级（循环）、**到期日期/时间用系统 DatePickerDialog / TimePickerDialog** 选、提醒（无/到期时/提前10分钟/提前1小时/提前1天，相对 due_date）、重复（无/每天/每周/每月），保存走 `POST /api/v1/tasks/{id}`（可清空：`due_date=0001-01-01T00:00:00Z` + `reminders=[]` + `repeat_after=0`）。
+- **悬浮输入面板精简为 2 个胶囊**（原「到期/提醒/重复/子任务」都移进 App 详情页）：`优先级` 和 `提醒 · <预设>`（无 / 今晚 21:00 / 明天 09:00 / 明天 09:00 提前1h / 明天 09:00 提前10m / 后天 09:00 / 一周后 09:00，每个预设同时给出 due_date 和 reminders）。
+- **设置里切换深浅色 + 6 种主题色**：`Prefs.themeMode`（0 跟随系统 / 1 浅 / 2 深）与 `Prefs.accentIndex`（紫/蓝/青/绿/橙/粉），`Ui.themed(Context)` 按 override 生成 day/night 的 Configuration context；卡片/输入框背景改用代码 GradientDrawable 取 `th.getColor(...)`（原来用 `@drawable/panel_bg` 走 Activity 资源，系统深色时强制浅色会导致卡片仍黑）。
+- **全面屏适配**：根 ScrollView 设 `setOnApplyWindowInsetsListener`，按 `systemBars` 的 top/bottom 设 padding；状态栏/导航栏颜色跟主题（深浅对应 LIGHT_STATUS_BAR / LIGHT_NAVIGATION_BAR）。
+- **后台巡检 + 每日汇总**：`Watcher.schedule()` 用 `AlarmManager.setInexactRepeating` 每 15 分钟发 `CheckReceiver`；`CheckReceiver` 在 `BOOT_COMPLETED` 重新 arm；每次 `Api.listTasksBlocking` 拉未完成后：① 每日 `HH:mm`（默认 09:00，可在 App 设）发「今日待办：今天到期 X 条 · 已过期 Y 条」BigText 汇总（`lastSummaryDate` 当日只发一次）；② 对 `reminders[0].reminder`（没有就用 `due_date`）落点在 `[t0, t0+20min)` 的任务发「⏰ 标题 · 到点提醒 HH:mm」，并用 `notified` set（`id@remAt`）去重。两个通知渠道 `reminders` / `summary`（IMPORTANCE_HIGH）。
+- 实测：主界面 inset 后标题不再被 HyperOS 胶囊遮挡 ✔；详情页改优先级(1)+日期(2026-12-31 09:00)+提醒(到期时)点保存 → API 读回 `priority=1, due=…+08:00, reminders=[{relative_period:0, relative_to:due_date}]` ✔；广播 `am broadcast -n .CheckReceiver -a io.github.yzzs.vikunjafloat.CHECK` → `dumpsys notification` 见 summary 通知「今天到期 0 条 · 已过期 1 条」✔；把测试任务 due 设到 80s 后等时再广播 → 见 `channel=reminders` 通知「⏰ probe detail edit v10 / 到点提醒 13:52」✔；浅色/蓝色主题截图确认卡片白底深字、圆圈/刷新图标变蓝 ✔；测试任务 2996 已 `DELETE`。
+- 没做 / 待确认：**超级岛 / 焦点通知**——普通三方 App 只能走 NotificationChannel，没有公开的焦点通知 API（未验证，先按普通高优先级通知做）；**应用图标自定义**（activity-alias 多图标方案）还没实现。

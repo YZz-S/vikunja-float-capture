@@ -53,20 +53,6 @@
                 android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/qa_due"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="6dp"
-                android:background="@drawable/chip_bg"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="到期"
-                android:textColor="@color/chip_text"
-                android:textSize="12sp" />
-
-            <TextView
                 android:id="@+id/qa_rem"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -77,34 +63,6 @@
                 android:paddingTop="6dp"
                 android:paddingBottom="6dp"
                 android:text="提醒"
-                android:textColor="@color/chip_text"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/qa_rep"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="6dp"
-                android:background="@drawable/chip_bg"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="重复"
-                android:textColor="@color/chip_text"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/qa_sub"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="6dp"
-                android:background="@drawable/chip_bg"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
-                android:text="子任务"
                 android:textColor="@color/chip_text"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -127,18 +85,6 @@
             android:text="→ 默认项目"
             android:textColor="@color/text_tertiary"
             android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/qa_list"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingLeft="10dp"
-            android:paddingRight="10dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:text="列表"
-            android:textColor="@color/accent"
-            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/qa_cancel"

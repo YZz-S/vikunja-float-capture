@@ -214,42 +214,76 @@ final class Api {
         }).start();
     }
 
-    /** Unfinished tasks of a project (filter: project_id = X && done = false), newest first. */
-    static void listTasks(final String server, final String token, final long projectId, final Cb<JSONArray> cb) {
+    /** Map raw Vikunja tasks to the compact shape the app uses. */
+    private static JSONArray normalizeTasks(JSONArray arr) throws Exception {
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject p = arr.optJSONObject(i);
+            if (p == null) {
+                continue;
+            }
+            JSONObject o = new JSONObject();
+            o.put("id", p.optLong("id"));
+            o.put("title", p.optString("title"));
+            String dueAt = p.optString("due_date", "");
+            if (dueAt.startsWith("0001")) {
+                dueAt = "";
+            }
+            o.put("due_at", dueAt);
+            String due = dueAt;
+            if (due.length() >= 10) {
+                due = due.substring(0, 10);
+            }
+            o.put("due", due);
+            o.put("priority", p.optInt("priority", 0));
+            String remAt = "";
+            boolean hasRem = false;
+            int remOff = 0;
+            JSONArray rems = p.optJSONArray("reminders");
+            if (rems != null && rems.length() > 0) {
+                JSONObject r0 = rems.optJSONObject(0);
+                if (r0 != null) {
+                    remAt = r0.optString("reminder", "");
+                    hasRem = true;
+                    remOff = r0.optInt("relative_period", 0);
+                }
+            }
+            o.put("reminder_at", remAt);
+            o.put("has_rem", hasRem);
+            o.put("rem_off", remOff);
+            o.put("repeat_after", p.optLong("repeat_after", 0));
+            o.put("repeat_mode", p.optInt("repeat_mode", 0));
+            out.put(o);
+        }
+        return out;
+    }
+
+    /** Blocking variant, used by the background watcher (broadcast receiver thread). */
+    static JSONArray listTasksBlocking(String server, String token, long projectId) throws Exception {
+        String filter = "project_id = " + projectId + " && done = false";
+        String url = base(server) + "/api/v1/tasks?filter="
+                + URLEncoder.encode(filter, "UTF-8")
+                + "&per_page=50&sort_by=created&order_by=desc";
+        String[] r = call("GET", url, token, null);
+        int code = Integer.parseInt(r[0]);
+        if (code != 200) {
+            throw new IllegalStateException("HTTP " + code + " " + abbrev(r[1]));
+        }
+        return normalizeTasks(new JSONArray(r[1]));
+    }
+
+    /** Update a task: POST /api/v1/tasks/{id} with a partial body. */
+    static void updateTask(final String server, final String token, final long taskId,
+                           final JSONObject body, final Cb<Void> cb) {
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    String filter = "project_id = " + projectId + " && done = false";
-                    String url = base(server) + "/api/v1/tasks?filter="
-                            + URLEncoder.encode(filter, "UTF-8")
-                            + "&per_page=50&sort_by=created&order_by=desc";
-                    String[] r = call("GET", url, token, null);
+                    String[] r = call("POST", base(server) + "/api/v1/tasks/" + taskId, token, body.toString());
                     int code = Integer.parseInt(r[0]);
                     if (code == 200) {
-                        JSONArray arr = new JSONArray(r[1]);
-                        JSONArray out = new JSONArray();
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject p = arr.optJSONObject(i);
-                            if (p == null) {
-                                continue;
-                            }
-                            JSONObject o = new JSONObject();
-                            o.put("id", p.optLong("id"));
-                            o.put("title", p.optString("title"));
-                            String due = p.optString("due_date", "");
-                            if (due.startsWith("0001")) {
-                                due = "";
-                            } else if (due.length() >= 10) {
-                                due = due.substring(0, 10);
-                            }
-                            o.put("due", due);
-                            o.put("priority", p.optInt("priority", 0));
-                            out.put(o);
-                        }
-                        final JSONArray fout = out;
                         MAIN.post(new Runnable() {
                             public void run() {
-                                cb.ok(fout);
+                                cb.ok(null);
                             }
                         });
                     } else {
@@ -264,6 +298,29 @@ final class Api {
                     MAIN.post(new Runnable() {
                         public void run() {
                             cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** Unfinished tasks of a project (filter: project_id = X && done = false), newest first. */
+    static void listTasks(final String server, final String token, final long projectId, final Cb<JSONArray> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final JSONArray fout = listTasksBlocking(server, token, projectId);
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.ok(fout);
+                        }
+                    });
+                } catch (final Exception e) {
+                    final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(msg);
                         }
                     });
                 }

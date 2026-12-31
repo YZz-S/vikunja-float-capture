@@ -51,6 +51,54 @@ final class Prefs {
         sp.edit().putBoolean("docked", docked).putInt("dockSide", side).apply();
     }
 
+    int themeMode() {
+        return sp.getInt("themeMode", 0);   // 0 follow system, 1 light, 2 dark
+    }
+
+    void setThemeMode(int m) {
+        sp.edit().putInt("themeMode", m).apply();
+    }
+
+    int accentIndex() {
+        return sp.getInt("accentIndex", 0);
+    }
+
+    void setAccentIndex(int i) {
+        sp.edit().putInt("accentIndex", i).apply();
+    }
+
+    String dailyTime() {
+        return sp.getString("dailyTime", "09:00");
+    }
+
+    void setDailyTime(String t) {
+        sp.edit().putString("dailyTime", t).apply();
+    }
+
+    String lastSummaryDate() {
+        return sp.getString("lastSummaryDate", "");
+    }
+
+    void setLastSummaryDate(String d) {
+        sp.edit().putString("lastSummaryDate", d).apply();
+    }
+
+    java.util.Set<String> notified() {
+        return new java.util.HashSet<String>(sp.getStringSet("notified", new java.util.HashSet<String>()));
+    }
+
+    void setNotified(java.util.Set<String> s) {
+        sp.edit().putStringSet("notified", new java.util.HashSet<String>(s)).apply();
+    }
+
+    boolean watcher() {
+        return sp.getBoolean("watcher", true);
+    }
+
+    void setWatcher(boolean v) {
+        sp.edit().putBoolean("watcher", v).apply();
+    }
+
     void save(String server, String token, long projectId, String projectTitle) {
         sp.edit()
                 .putString("server", server)

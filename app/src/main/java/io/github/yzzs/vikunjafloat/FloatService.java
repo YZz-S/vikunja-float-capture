@@ -4,9 +4,11 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.IBinder;
 import android.text.TextUtils;
@@ -61,21 +63,30 @@ public class FloatService extends Service implements View.OnTouchListener {
     private TextView listSub;
 
     // quick-add chips + option state
+    private Context th;
     private TextView chipPri, chipDue, chipRem, chipRep, chipSub;
     private int optPriority;   // 0..5
-    private int optDue;        // index into DUE_LABELS
+    private int optAlert;      // index into ALERT_LABELS (combined due+reminder preset)
+    private int optDue;        // index into DUE_LABELS (app detail uses it; overlay no longer)
     private int optReminder;   // index into REM_LABELS
     private int optRepeat;     // index into REP_LABELS
     private long optParentId = -1;
     private String optParentTitle = "";
 
-    private static final String[] PRI_LABELS = {"无", "低", "中", "高", "紧急", "立刻"};
-    private static final String[] DUE_LABELS = {"无", "今天 21:00", "明天 09:00", "后天 09:00", "7天后 09:00"};
-    private static final String[] REM_LABELS = {"无", "到期时", "提前10分钟", "提前1小时", "提前1天"};
-    private static final int[] REM_OFFSETS = {0, 0, -600, -3600, -86400};
-    private static final String[] REP_LABELS = {"无", "每天", "每周", "每月"};
-    private static final long[] REP_SECONDS = {0, 86400, 604800, 0};
-    private static final int[] REP_MODES = {0, 0, 0, 1};
+    static final String[] PRI_LABELS = {"无", "低", "中", "高", "紧急", "立刻"};
+    static final String[] DUE_LABELS = {"无", "今天 21:00", "明天 09:00", "后天 09:00", "7天后 09:00"};
+    static final String[] REM_LABELS = {"无", "到期时", "提前10分钟", "提前1小时", "提前1天"};
+    static final int[] REM_OFFSETS = {0, 0, -600, -3600, -86400};
+    static final String[] REP_LABELS = {"无", "每天", "每周", "每月"};
+    static final long[] REP_SECONDS = {0, 86400, 604800, 0};
+    static final int[] REP_MODES = {0, 0, 0, 1};
+
+    // overlay reminder presets: label / day offset / hour of day / reminder offset (s, 0 = at due)
+    static final String[] ALERT_LABELS = {"无", "今晚 21:00", "明天 09:00", "明天 09:00 提前1h",
+            "明天 09:00 提前10m", "后天 09:00", "一周后 09:00"};
+    static final int[] ALERT_DAY = {-1, 0, 1, 1, 1, 2, 7};
+    static final int[] ALERT_HOUR = {0, 21, 9, 9, 9, 9, 9};
+    static final int[] ALERT_REM = {0, 0, 0, -3600, -600, 0, 0};
 
     // drag / dock state
     private float downRawX, downRawY;
@@ -372,6 +383,7 @@ public class FloatService extends Service implements View.OnTouchListener {
 
     private void resetOptions() {
         optPriority = 0;
+        optAlert = 0;
         optDue = 0;
         optReminder = 0;
         optRepeat = 0;
@@ -389,60 +401,27 @@ public class FloatService extends Service implements View.OnTouchListener {
             }
             return;
         }
-        panel = LayoutInflater.from(this).inflate(R.layout.overlay_panel, null);
+        th = Ui.themed(this);
+        panel = LayoutInflater.from(th).inflate(R.layout.overlay_panel, null);
         input = (EditText) panel.findViewById(R.id.qa_input);
         chipPri = (TextView) panel.findViewById(R.id.qa_pri);
-        chipDue = (TextView) panel.findViewById(R.id.qa_due);
         chipRem = (TextView) panel.findViewById(R.id.qa_rem);
-        chipRep = (TextView) panel.findViewById(R.id.qa_rep);
-        chipSub = (TextView) panel.findViewById(R.id.qa_sub);
         chipPri.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 optPriority = (optPriority + 1) % PRI_LABELS.length;
                 updateChips();
             }
         });
-        chipDue.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                optDue = (optDue + 1) % DUE_LABELS.length;
-                updateChips();
-            }
-        });
         chipRem.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                optReminder = (optReminder + 1) % REM_LABELS.length;
-                if (optReminder > 0 && optDue == 0) {
-                    optDue = 1;
-                }
+                optAlert = (optAlert + 1) % ALERT_LABELS.length;
                 updateChips();
             }
         });
-        chipRep.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                optRepeat = (optRepeat + 1) % REP_LABELS.length;
-                updateChips();
-            }
-        });
-        chipSub.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (optParentId > 0) {
-                    optParentId = -1;
-                    optParentTitle = "";
-                    updateChips();
-                    Toast.makeText(FloatService.this, "已取消子任务挂靠", Toast.LENGTH_SHORT).show();
-                } else {
-                    Toast.makeText(FloatService.this, "点「列表」→ 任务右侧「＋子」来加子任务", Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
+        styleChip(chipPri);
+        styleChip(chipRem);
         TextView project = (TextView) panel.findViewById(R.id.qa_project);
         project.setText("→ " + prefs.projectTitle());
-        TextView list = (TextView) panel.findViewById(R.id.qa_list);
-        list.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                showListPanel();
-            }
-        });
         TextView cancel = (TextView) panel.findViewById(R.id.qa_cancel);
         cancel.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -450,6 +429,8 @@ public class FloatService extends Service implements View.OnTouchListener {
             }
         });
         TextView send = (TextView) panel.findViewById(R.id.qa_send);
+        send.setTextColor(Ui.accentOn());
+        send.setBackground(rounded(Ui.accent(this), 20));
         send.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 submit();
@@ -514,35 +495,37 @@ public class FloatService extends Service implements View.OnTouchListener {
         updateChips();
     }
 
+    private GradientDrawable rounded(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setCornerRadius(radiusDp * getResources().getDisplayMetrics().density);
+        g.setColor(color);
+        return g;
+    }
+
+    private void styleChip(TextView chip) {
+        if (chip == null) {
+            return;
+        }
+        chip.setBackground(rounded(Ui.accentSoft(th), 14));
+        chip.setTextColor(Ui.accentText(th));
+    }
+
     private void updateChips() {
         if (chipPri == null) {
             return;
         }
         chipPri.setText("优先级 · " + PRI_LABELS[optPriority]);
-        chipDue.setText("到期 · " + DUE_LABELS[optDue]);
-        chipRem.setText("提醒 · " + REM_LABELS[optReminder]);
-        chipRep.setText("重复 · " + REP_LABELS[optRepeat]);
-        if (optParentId > 0) {
-            String t = optParentTitle == null ? "" : optParentTitle;
-            if (t.length() > 8) {
-                t = t.substring(0, 8) + "…";
-            }
-            chipSub.setText("↳ 子任务 · " + t);
-        } else {
-            chipSub.setText("子任务 ＋");
-        }
+        chipRem.setText("提醒 · " + ALERT_LABELS[optAlert]);
     }
 
-    private String buildDueIso(int idx) {
+    private String buildDueIso(int dayOffset, int hour) {
         Calendar cal = Calendar.getInstance();
-        cal.set(Calendar.HOUR_OF_DAY, 21);
+        cal.add(Calendar.DAY_OF_YEAR, dayOffset);
+        cal.set(Calendar.HOUR_OF_DAY, hour);
         cal.set(Calendar.MINUTE, 0);
         cal.set(Calendar.SECOND, 0);
         cal.set(Calendar.MILLISECOND, 0);
-        if (idx >= 2) {
-            cal.add(Calendar.DAY_OF_YEAR, idx == 2 ? 1 : (idx == 3 ? 2 : 7));
-            cal.set(Calendar.HOUR_OF_DAY, 9);
-        }
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
         sdf.setTimeZone(TimeZone.getDefault());
         return sdf.format(cal.getTime());
@@ -614,41 +597,18 @@ public class FloatService extends Service implements View.OnTouchListener {
             Toast.makeText(this, "请先在 Vikunja 速记里填写 API Token", Toast.LENGTH_LONG).show();
             return;
         }
-        if (optReminder > 0 && optDue == 0) {
-            optDue = 1;
-            updateChips();
-        }
-        final String dueIso = optDue > 0 ? buildDueIso(optDue) : null;
-        final Integer reminderOffset = optReminder > 0 ? Integer.valueOf(REM_OFFSETS[optReminder]) : null;
-        final long repeatAfter = REP_SECONDS[optRepeat];
-        final int repeatMode = REP_MODES[optRepeat];
+        final String dueIso = optAlert > 0
+                ? buildDueIso(ALERT_DAY[optAlert], ALERT_HOUR[optAlert]) : null;
+        final Integer reminderOffset = optAlert > 0 ? Integer.valueOf(ALERT_REM[optAlert]) : null;
         final String meta = buildMetaSuffix();
 
         input.setEnabled(false);
         Api.createTask(prefs.server(), prefs.token(), prefs.projectId(), title, priority,
-                dueIso, reminderOffset, repeatAfter, repeatMode, new Api.Cb<Long>() {
-                    public void ok(final Long id) {
-                        if (optParentId > 0 && id != null && id > 0) {
-                            final long parent = optParentId;
-                            final String pt = optParentTitle;
-                            Api.addSubtask(prefs.server(), prefs.token(), parent, id, new Api.Cb<Void>() {
-                                public void ok(Void v) {
-                                    Toast.makeText(FloatService.this,
-                                            "已添加子任务：" + title + " ↳ " + pt + meta, Toast.LENGTH_SHORT).show();
-                                    hidePanel();
-                                }
-
-                                public void fail(String err) {
-                                    Toast.makeText(FloatService.this,
-                                            "任务已建，但挂子任务失败：" + err, Toast.LENGTH_LONG).show();
-                                    hidePanel();
-                                }
-                            });
-                        } else {
-                            Toast.makeText(FloatService.this,
-                                    "已添加：" + title + "  →  " + prefs.projectTitle() + meta, Toast.LENGTH_SHORT).show();
-                            hidePanel();
-                        }
+                dueIso, reminderOffset, 0L, 0, new Api.Cb<Long>() {
+                    public void ok(Long id) {
+                        Toast.makeText(FloatService.this,
+                                "已添加：" + title + "  →  " + prefs.projectTitle() + meta, Toast.LENGTH_SHORT).show();
+                        hidePanel();
                     }
 
                     public void fail(String err) {
@@ -663,14 +623,8 @@ public class FloatService extends Service implements View.OnTouchListener {
 
     private String buildMetaSuffix() {
         StringBuilder sb = new StringBuilder();
-        if (optDue > 0) {
-            sb.append(" · 到期 ").append(DUE_LABELS[optDue]);
-        }
-        if (optReminder > 0) {
-            sb.append(" · 提醒 ").append(REM_LABELS[optReminder]);
-        }
-        if (optRepeat > 0) {
-            sb.append(" · 重复 ").append(REP_LABELS[optRepeat]);
+        if (optAlert > 0) {
+            sb.append(" · 提醒 ").append(ALERT_LABELS[optAlert]);
         }
         if (optPriority > 0) {
             sb.append(" · 优先级 ").append(PRI_LABELS[optPriority]);
