@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Vikunja 速记</string>
     <string name="action_add">添加</string>
-    <string name="hint_input">快速添加待办，回车保存</string>
+    <string name="hint_input">快速添加待办，点「添加」保存</string>
 </resources>

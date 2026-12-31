@@ -88,8 +88,9 @@ final class Api {
                     if (priority > 0) {
                         payload.put("priority", priority);
                     }
+                    // Vikunja creates tasks in a project with PUT (not POST)
                     String url = base(server) + "/api/v1/projects/" + projectId + "/tasks";
-                    String[] r = call("POST", url, token, payload.toString());
+                    String[] r = call("PUT", url, token, payload.toString());
                     int code = Integer.parseInt(r[0]);
                     if (code == 200 || code == 201) {
                         long id = -1;
@@ -101,6 +102,39 @@ final class Api {
                         MAIN.post(new Runnable() {
                             public void run() {
                                 cb.ok(fid);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** GET /api/v1/projects/{id} — used to resolve titles for projects missing from the list endpoint. */
+    static void getProject(final String server, final String token, final long id, final Cb<JSONObject> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String[] r = call("GET", base(server) + "/api/v1/projects/" + id, token, null);
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        final JSONObject o = new JSONObject(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(o);
                             }
                         });
                     } else {

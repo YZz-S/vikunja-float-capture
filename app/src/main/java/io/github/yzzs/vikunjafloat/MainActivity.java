@@ -9,7 +9,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.InputType;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -31,6 +33,7 @@ public class MainActivity extends Activity {
     private Prefs prefs;
     private EditText etServer;
     private EditText etToken;
+    private EditText etProjectId;
     private Spinner spProjects;
     private TextView tvStatus;
 
@@ -49,6 +52,9 @@ public class MainActivity extends Activity {
             String t = it.getStringExtra("token");
             String s = it.getStringExtra("server");
             long p = it.getLongExtra("project", -1);
+            if (p <= 0) {
+                p = it.getIntExtra("project", -1);
+            }
             String pn = it.getStringExtra("projectTitle");
             if (t != null && !t.isEmpty()) {
                 prefs.save(
@@ -113,7 +119,7 @@ public class MainActivity extends Activity {
         sv.addView(ll);
 
         ll.addView(makeText("Vikunja 速记 · 悬浮窗快速添加", 22, 0xFF1F1F1F, true));
-        ll.addView(makeText("点悬浮球 → 输入一行 → 回车即写入 Vikunja。", 13, 0xFF666666, false));
+        ll.addView(makeText("点悬浮球 → 输入一行 → 点「添加」即写入 Vikunja。默认写到所选项目，可在下面改。", 13, 0xFF666666, false));
 
         ll.addView(makeLabel("服务器地址"));
         etServer = new EditText(this);
@@ -123,9 +129,11 @@ public class MainActivity extends Activity {
 
         ll.addView(makeLabel("API Token"));
         etToken = new EditText(this);
-        etToken.setText(prefs.token());
         etToken.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etToken.setSingleLine(true);
+        etToken.setText(prefs.token());
+        // must come after setSingleLine()/setText() — otherwise the mask gets replaced
+        etToken.setTransformationMethod(new PasswordTransformationMethod());
         ll.addView(etToken);
 
         Button load = new Button(this);
@@ -141,6 +149,23 @@ public class MainActivity extends Activity {
         ll.addView(makeLabel("默认项目"));
         spProjects = new Spinner(this);
         ll.addView(spProjects);
+
+        ll.addView(makeLabel("默认项目 ID（列表里找不到时手填）"));
+        etProjectId = new EditText(this);
+        etProjectId.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etProjectId.setText(String.valueOf(prefs.projectId()));
+        ll.addView(etProjectId);
+
+        spProjects.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position >= 0 && position < ids.size() && etProjectId != null) {
+                    etProjectId.setText(String.valueOf(ids.get(position)));
+                }
+            }
+
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
 
         Button saveBtn = new Button(this);
         saveBtn.setText("保存设置");
@@ -188,14 +213,46 @@ public class MainActivity extends Activity {
     private void save() {
         String server = etServer.getText().toString().trim();
         String token = etToken.getText().toString().trim();
-        int pos = spProjects.getSelectedItemPosition();
         long pid = prefs.projectId();
         String ptitle = prefs.projectTitle();
-        if (pos >= 0 && pos < ids.size()) {
-            pid = ids.get(pos);
-            ptitle = titles.get(pos);
+        String pidStr = etProjectId == null ? "" : etProjectId.getText().toString().trim();
+        if (!pidStr.isEmpty()) {
+            try {
+                pid = Long.parseLong(pidStr);
+            } catch (Exception ignored) {
+            }
+        } else {
+            int pos = spProjects.getSelectedItemPosition();
+            if (pos >= 0 && pos < ids.size()) {
+                pid = ids.get(pos);
+                ptitle = titles.get(pos);
+            }
+        }
+        int idx = ids.indexOf(Long.valueOf(pid));
+        if (idx >= 0) {
+            ptitle = titles.get(idx);
         }
         prefs.save(server, token, pid, ptitle);
+    }
+
+    private void bindProjects(long selectId) {
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(
+                MainActivity.this, android.R.layout.simple_spinner_item, titles);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spProjects.setAdapter(adapter);
+        int sel = ids.indexOf(Long.valueOf(selectId));
+        if (sel < 0) {
+            sel = 0;
+        }
+        if (!ids.isEmpty()) {
+            spProjects.setSelection(sel);
+            if (etProjectId != null) {
+                etProjectId.setText(String.valueOf(ids.get(sel)));
+            }
+        }
+        String title = sel >= 0 && sel < titles.size() ? titles.get(sel) : String.valueOf(selectId);
+        tvStatus.setText("已连接 ✓ 共 " + ids.size() + " 个项目（默认 " + title + "）");
+        save(); // persist the resolved project title/id so the bubble panel shows the right name
     }
 
     private void loadProjects() {
@@ -213,18 +270,27 @@ public class MainActivity extends Activity {
                     ids.add(o.optLong("id"));
                     titles.add(o.optString("title"));
                 }
-                ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                        MainActivity.this, android.R.layout.simple_spinner_item, titles);
-                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-                spProjects.setAdapter(adapter);
-                if (!ids.isEmpty()) {
-                    int sel = ids.indexOf(Long.valueOf(prefs.projectId()));
-                    if (sel < 0) {
-                        sel = 0;
-                    }
-                    spProjects.setSelection(sel);
+                final long cur = prefs.projectId();
+                if (cur > 0 && !ids.contains(Long.valueOf(cur))) {
+                    // The list endpoint doesn't return every project (e.g. Inbox / 默认项目) —
+                    // fetch the configured default project by id so it can be selected/kept.
+                    tvStatus.setText("项目列表里没有 ID " + cur + "，单独拉取…");
+                    Api.getProject(prefs.server(), prefs.token(), cur, new Api.Cb<JSONObject>() {
+                        @Override
+                        public void ok(JSONObject o) {
+                            ids.add(o.optLong("id", cur));
+                            titles.add(o.optString("title", "ID " + cur));
+                            bindProjects(cur);
+                        }
+
+                        @Override
+                        public void fail(String err) {
+                            bindProjects(cur);
+                        }
+                    });
+                } else {
+                    bindProjects(cur);
                 }
-                tvStatus.setText("已连接 ✓ 共 " + ids.size() + " 个项目");
             }
 
             @Override

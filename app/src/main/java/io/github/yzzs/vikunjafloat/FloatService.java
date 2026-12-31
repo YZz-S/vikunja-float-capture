@@ -206,6 +206,12 @@ public class FloatService extends Service implements View.OnTouchListener {
                 hidePanel();
             }
         });
+        TextView send = (TextView) panel.findViewById(R.id.qa_send);
+        send.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                submit();
+            }
+        });
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -226,9 +232,17 @@ public class FloatService extends Service implements View.OnTouchListener {
 
         input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_DONE
-                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                        && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                if (actionId != 0
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                    submit();
+                    return true;
+                }
+                return false;
+            }
+        });
+        input.setOnKeyListener(new View.OnKeyListener() {
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN) {
                     submit();
                     return true;
                 }
