@@ -151,3 +151,10 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 
 - 设置 →「后台巡检与每日汇总」卡新增 `通知测试` 小节 + `发送测试通知` 按钮：`Watcher.sendTestReminder(ctx)` 走与真实到点提醒完全相同的路径（channel `reminders`、固定 id `5233`、经 `XiaomiFocus.decorate` + `ProgressStyle`/`setShortCriticalText`，超级岛可用时 `.setOngoing(true)`），点后 Toast「已发送测试通知（超级岛可用 / 普通通知）」。
 - 实测（HyperOS 4.0 / Android 17）：点按钮 → `dumpsys notification` 见 `id=5233 … flags=ONGOING_EVENT|PROMOTED_ONGOING … focusType=PARAMS` ✔；当时超级岛主位被系统「日程」胶囊占着，屏幕顶部未显示本应用胶囊；通知栏可见「⏰ 通知测试 · 待办提醒 / 到点提醒 · 测试」，已划掉清理 ✔。
+
+## v18（2027-01-01）：修「超级岛提醒一直不消失」
+
+- 原因：走超级岛/实时活动时通知是 promoted ongoing，必须 `.setOngoing(true)`；当时把 `autoCancel` 也关了、也没设 timeout，而且提醒发出后没有清理逻辑 → 提醒发出去后一直挂在超级岛/通知栏（测试通知 id=5233 从 16:37 挂到次日 02:00）。
+- 修：提醒通知 `.setAutoCancel(true)`（点一下即消）+ `.setTimeoutAfter(...)`：真实到点提醒 30 分钟后自动消失，测试通知 2 分钟自动消失。
+- 实测（v18）：点「发送测试通知」→ `dumpsys notification` 里 `id=5233` 的 `flags=…|AUTO_CANCEL|PROMOTED_ONGOING`、`timeout=PT2M`；等 130 秒后 5233 计数 0 ✔。
+- 备注：`id=1` 的 `channel=bubble … FOREGROUND_SERVICE` 常驻通知是悬浮球前台服务通知，属正常。

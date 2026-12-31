@@ -24,6 +24,8 @@ final class Watcher {
 
     static final String ACTION_CHECK = "io.github.yzzs.vikunjafloat.CHECK";
     private static final long INTERVAL_MS = 15 * 60 * 1000L;
+    private static final long REMINDER_TIMEOUT_MS = 30 * 60 * 1000L;
+    private static final long TEST_TIMEOUT_MS = 2 * 60 * 1000L;
     private static final String CH_REMIND = "reminders";
     static final String CH_REMIND_ID = CH_REMIND;
     private static final String CH_SUMMARY = "summary";
@@ -139,7 +141,7 @@ final class Watcher {
                 String key = id + "@" + remAt;
                 if (!notified.contains(key)) {
                     String title = t.optString("title");
-                    notifyReminder(ctx, (int) (id % 100000) + 1000, title, hmFmt.format(new Date(t0)));
+                    notifyReminder(ctx, (int) (id % 100000) + 1000, title, hmFmt.format(new Date(t0)), REMINDER_TIMEOUT_MS);
                     notified.add(key);
                     changed = true;
                 }
@@ -179,7 +181,7 @@ final class Watcher {
     /** Post a sample 到点提醒 through the same path as real reminders (设置 → 通知测试). */
     static void sendTestReminder(Context ctx) {
         ensureChannels(ctx);
-        notifyReminder(ctx, 5233, "通知测试 · 待办提醒", "测试");
+        notifyReminder(ctx, 5233, "通知测试 · 待办提醒", "测试", TEST_TIMEOUT_MS);
     }
 
     private static void notifySummary(Context c, int dueToday, int overdue, String detail) {
@@ -197,7 +199,7 @@ final class Watcher {
         nm.notify(SUMMARY_ID, b.build());
     }
 
-    private static void notifyReminder(Context c, int id, String title, String when) {
+    private static void notifyReminder(Context c, int id, String title, String when, long timeoutMs) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) {
             return;
@@ -209,8 +211,9 @@ final class Watcher {
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(fullTitle)
                 .setContentText(sub)
-                .setAutoCancel(!island)
+                .setAutoCancel(true)
                 .setOngoing(island)
+                .setTimeoutAfter(timeoutMs)
                 .setContentIntent(openApp(c));
         if (island) {
             XiaomiFocus.decorate(c, b, "vikunja_reminder", "待办", fullTitle, sub);
