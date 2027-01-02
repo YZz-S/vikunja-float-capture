@@ -165,3 +165,9 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - 修：新增 `FloatService.onConfigurationChanged`：已贴边就 `x = (dockSide==0 ? 0 : 新 width - w)`，再 `clampBubble(新 dm)` 把 y 夹进新屏高，然后 `wm.updateViewLayout` 并回写 prefs。
 - 实测（v19）：竖屏 `mAttrs={(1170,431)(30x144)}` → `settings put system user_rotation 1`（2608×1200）后 `{(2578,431)(30x144)}`（新右缘 2608-30=2578）✔ → `user_rotation 0` 回到 `(1170,431)` ✔。
 - 构建工具链备注：原 `/path/to/android-sdk` 被清理后已重装到 `/path/to/android-build-tools`（JDK 从清华 TUNA Adoptium 镜像下，build-tools 从 dl.google.com build-tools_r36_macosx.zip）。
+
+## v20（2027-01-02）：CheckReceiver 权限收紧
+
+- Manifest 新增签名级权限 `io.github.yzzs.vikunjafloat.permission.CHECK`（`protectionLevel="signature"`），`CheckReceiver` 加 `android:permission="…permission.CHECK"`：任意第三方 App 不能再显式广播触发巡检；系统 `BOOT_COMPLETED` 与自家 AlarmManager PendingIntent（以本 App 身份发送）不受影响。
+- `CheckReceiver` 里加了一行 `Log.i("VKFloat", "CheckReceiver <action>")` 方便排查巡检是否触发。
+- 实测：`adb shell am broadcast -n …/.CheckReceiver` → `ActivityManager: Enqueued broadcast …: 0`（0 个接收者，被拒）✔；`dumpsys package` 见 `prot=signature` ✔。

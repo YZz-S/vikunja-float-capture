@@ -10,6 +10,7 @@ public class CheckReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(final Context context, Intent intent) {
         String action = intent == null ? null : intent.getAction();
+        android.util.Log.i("VKFloat", "CheckReceiver " + action);
         // (Re)arm the repeating alarm — also needed after reboot since alarms are cleared.
         Watcher.schedule(context);
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
