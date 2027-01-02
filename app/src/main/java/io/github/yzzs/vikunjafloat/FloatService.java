@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -150,6 +151,26 @@ public class FloatService extends Service implements View.OnTouchListener {
             bubble = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // Rotation / fold / resize: the overlay keeps absolute x/y from the old orientation,
+        // which leaves a docked handle stranded mid-screen. Re-snap it to the current edge.
+        if (bubble == null || bubbleLp == null) {
+            return;
+        }
+        try {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            if (docked) {
+                bubbleLp.x = dockSide == 0 ? 0 : dm.widthPixels - bubbleLp.width;
+            }
+            clampBubble(dm);
+            wm.updateViewLayout(bubble, bubbleLp);
+            prefs.setBubblePos(bubbleLp.x, bubbleLp.y);
+        } catch (Exception ignored) {
+        }
     }
 
     private void startForegroundWithNotification() {

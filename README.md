@@ -158,3 +158,10 @@ scripts/install.sh      # adb install + appops 授权 + 注入 token（token 在
 - 修：提醒通知 `.setAutoCancel(true)`（点一下即消）+ `.setTimeoutAfter(...)`：真实到点提醒 30 分钟后自动消失，测试通知 2 分钟自动消失。
 - 实测（v18）：点「发送测试通知」→ `dumpsys notification` 里 `id=5233` 的 `flags=…|AUTO_CANCEL|PROMOTED_ONGOING`、`timeout=PT2M`；等 130 秒后 5233 计数 0 ✔。
 - 备注：`id=1` 的 `channel=bubble … FOREGROUND_SERVICE` 常驻通知是悬浮球前台服务通知，属正常。
+
+## v19（2027-01-02）：修横屏时贴边悬浮条卡在屏幕中央
+
+- 原因：`FloatService` 没处理配置变化（旋转），overlay 的 `bubbleLp.x/y` 是绝对像素；贴边时 x = 竖屏 width-10（1170），旋到横屏（width 2608）后窗口管理器按旧坐标摆 → 停在屏幕中间。
+- 修：新增 `FloatService.onConfigurationChanged`：已贴边就 `x = (dockSide==0 ? 0 : 新 width - w)`，再 `clampBubble(新 dm)` 把 y 夹进新屏高，然后 `wm.updateViewLayout` 并回写 prefs。
+- 实测（v19）：竖屏 `mAttrs={(1170,431)(30x144)}` → `settings put system user_rotation 1`（2608×1200）后 `{(2578,431)(30x144)}`（新右缘 2608-30=2578）✔ → `user_rotation 0` 回到 `(1170,431)` ✔。
+- 构建工具链备注：原 `/path/to/android-sdk` 被清理后已重装到 `/path/to/android-build-tools`（JDK 从清华 TUNA Adoptium 镜像下，build-tools 从 dl.google.com build-tools_r36_macosx.zip）。
