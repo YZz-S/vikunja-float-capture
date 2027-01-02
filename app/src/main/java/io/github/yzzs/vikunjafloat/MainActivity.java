@@ -11,16 +11,19 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Insets;
+import android.hardware.biometrics.BiometricPrompt;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.method.PasswordTransformationMethod;
+import android.app.KeyguardManager;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
@@ -66,6 +69,7 @@ public class MainActivity extends Activity {
     private Spinner spProjects;
     private TextView tvStatus;
     private TextView connStatus;
+    private View lockOverlay;
 
     private LinearLayout taskRows;
     private TextView taskSub;
@@ -139,6 +143,9 @@ public class MainActivity extends Activity {
             showSettings();
         }
         handleOpenTaskIntent();
+        if (prefs.appLock()) {
+            showLockOverlay();
+        }
         int miss = missingCount();
         if (miss > 0) {
             Toast.makeText(this, "还有 " + miss + " 项必要权限未开启，见菜单「设置」里的权限检查", Toast.LENGTH_LONG).show();
@@ -223,6 +230,119 @@ public class MainActivity extends Activity {
                 // 系统不再弹窗（用户拒绝过）→ 直接带去应用的通知设置页
                 openNotifSettings();
             }
+        }
+    }
+
+    private boolean fingerprintReady() {
+        try {
+            boolean hw = getPackageManager().hasSystemFeature(PackageManager.FEATURE_FINGERPRINT);
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            return hw && km != null && km.isDeviceSecure();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void showLockOverlay() {
+        if (rootFrame == null || lockOverlay != null) {
+            return;
+        }
+        FrameLayout cover = new FrameLayout(this);
+        cover.setBackgroundColor(col(R.color.app_bg));
+        cover.setClickable(true);
+        cover.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                requestUnlock();
+            }
+        });
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(28), 0, dp(28), 0);
+        TextView ic = text("🔒", 40, accentText(), true);
+        ic.setGravity(Gravity.CENTER);
+        box.addView(ic);
+        TextView t1 = text("已锁定", 20, col(R.color.text_primary), true);
+        t1.setGravity(Gravity.CENTER);
+        t1.setPadding(0, dp(8), 0, dp(4));
+        box.addView(t1);
+        TextView t2 = text("验证指纹后查看待办", 12, col(R.color.text_tertiary), false);
+        t2.setGravity(Gravity.CENTER);
+        box.addView(t2);
+        TextView btn = pill("指纹解锁", true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(18);
+        box.addView(btn, lp);
+        btn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                requestUnlock();
+            }
+        });
+        cover.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL));
+        rootFrame.addView(cover, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        lockOverlay = cover;
+        cover.post(new Runnable() {
+            public void run() {
+                requestUnlock();
+            }
+        });
+    }
+
+    private void removeLockOverlay() {
+        if (lockOverlay != null && rootFrame != null) {
+            rootFrame.removeView(lockOverlay);
+        }
+        lockOverlay = null;
+    }
+
+    private void requestUnlock() {
+        if (lockOverlay == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < 28) {
+            removeLockOverlay();
+            return;
+        }
+        BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                .setTitle("解锁 Vikunja 速记")
+                .setSubtitle("请验证指纹")
+                .setNegativeButton("退出", getMainExecutor(), new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        finishAndRemoveTask();
+                    }
+                })
+                .build();
+        try {
+        prompt.authenticate(new CancellationSignal(), getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        removeLockOverlay();
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        if (errorCode == 11 || errorCode == 12 || errorCode == 1) {
+                            // 未录入指纹 / 无硬件 / 暂不可用 → 放行，避免被锁在门外
+                            removeLockOverlay();
+                            toast("指纹不可用，已跳过应用锁");
+                        } else {
+                            toast("解锁失败：" + errString);
+                        }
+                    }
+
+                    @Override
+                    public void onAuthenticationFailed() {
+                        toast("指纹不匹配，请重试");
+                    }
+                });
+        } catch (Exception e) {
+            toast("无法启动指纹验证：" + e.getMessage());
+            removeLockOverlay();
         }
     }
 
@@ -842,6 +962,27 @@ public class MainActivity extends Activity {
         });
         c4.addView(text("后台每 15 分钟检查一次（全部项目的未完成任务）：到点提醒（优先用任务提醒，否则用到期时间；错过 60 分钟内的也会补发）+ 每天指定时间汇总今日到期 / 已过期。", 11, col(R.color.text_tertiary), false));
         ll.addView(c4);
+
+        // ---- Card: 安全 ----
+        LinearLayout c5 = card();
+        c5.addView(label("安全"));
+        final boolean[] lockOn = {prefs.appLock()};
+        TextView lockBtn = pill("启动指纹解锁：" + (lockOn[0] ? "开" : "关"), false);
+        c5.addView(lockBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        lockBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                lockOn[0] = !lockOn[0];
+                if (lockOn[0] && !fingerprintReady()) {
+                    toast("未检测到已录入的指纹，开启后启动会自动跳过");
+                }
+                prefs.setAppLock(lockOn[0]);
+                ((TextView) v).setText("启动指纹解锁：" + (lockOn[0] ? "开" : "关"));
+                toast(lockOn[0] ? "已开启：下次冷启动需指纹解锁" : "已关闭启动指纹解锁");
+            }
+        });
+        c5.addView(text("开启后，冷启动 App 时需先验证系统指纹。", 11, col(R.color.text_tertiary), false));
+        ll.addView(c5);
 
         TextView ft = text("v" + versionName() + " · 改完点「← 返回待办」看列表", 11, col(R.color.text_tertiary), false);
         ft.setGravity(Gravity.CENTER);

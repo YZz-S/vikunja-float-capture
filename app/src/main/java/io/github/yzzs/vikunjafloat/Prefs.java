@@ -91,6 +91,14 @@ final class Prefs {
         sp.edit().putStringSet("notified", new java.util.HashSet<String>(s)).apply();
     }
 
+    boolean appLock() {
+        return sp.getBoolean("appLock", false);
+    }
+
+    void setAppLock(boolean v) {
+        sp.edit().putBoolean("appLock", v).apply();
+    }
+
     boolean watcher() {
         return sp.getBoolean("watcher", true);
     }
