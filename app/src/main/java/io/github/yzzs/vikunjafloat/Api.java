@@ -218,6 +218,26 @@ final class Api {
         o.put("title", p.optString("title"));
         o.put("project_id", p.optLong("project_id", 0));
         o.put("done", p.optBoolean("done", false));
+        JSONArray lbls = p.optJSONArray("labels");
+        StringBuilder lblSb = new StringBuilder();
+        if (lbls != null) {
+            for (int i = 0; i < lbls.length(); i++) {
+                JSONObject l = lbls.optJSONObject(i);
+                if (l == null) {
+                    continue;
+                }
+                String lt = l.optString("title", "");
+                if (lt.isEmpty()) {
+                    continue;
+                }
+                if (lblSb.length() > 0) {
+                    lblSb.append("、");
+                }
+                lblSb.append(lt);
+            }
+        }
+        o.put("labels", lblSb.toString());
+        o.put("percent_done", p.optDouble("percent_done", 0));
         String dueAt = p.optString("due_date", "");
         if (dueAt.startsWith("0001")) {
             dueAt = "";

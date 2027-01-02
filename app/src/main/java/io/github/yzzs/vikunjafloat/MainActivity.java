@@ -1606,7 +1606,7 @@ public class MainActivity extends Activity {
         dTitle = input(dTitleText, InputType.TYPE_CLASS_TEXT, false);
         c.addView(dTitle);
 
-        c.addView(label("优先级"));
+        c.addView(label("紧急程度 / 优先级"));
         dPriChip = chip("优先级 · " + PRI_LABELS[dPri]);
         dPriChip.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -1615,6 +1615,15 @@ public class MainActivity extends Activity {
             }
         });
         c.addView(dPriChip);
+
+        String lblStr = dTask != null ? dTask.optString("labels", "") : "";
+        c.addView(label("标签"));
+        c.addView(text(lblStr.isEmpty() ? "无标签" : lblStr, 14,
+                lblStr.isEmpty() ? col(R.color.text_tertiary) : col(R.color.text_primary), false));
+
+        int pdPct = dTask != null ? (int) Math.round(dTask.optDouble("percent_done", 0) * 100) : 0;
+        c.addView(label("进度"));
+        c.addView(text(pdPct + "%", 14, col(R.color.text_primary), false));
 
         c.addView(label("到期时间"));
         dDueLabel = text(dueText(), 14, col(R.color.text_primary), false);
