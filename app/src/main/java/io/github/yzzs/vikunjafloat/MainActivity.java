@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
     private Spinner spProjects;
     private TextView tvStatus;
     private TextView connStatus;
+    private TextView connTest;
     private View lockOverlay;
 
     private LinearLayout taskRows;
@@ -832,12 +833,23 @@ public class MainActivity extends Activity {
         load.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 save();
-                loadProjects();
+                loadProjects(false);
             }
         });
         connStatus = text("", 12, col(R.color.text_secondary), false);
         connStatus.setPadding(0, dp(8), 0, 0);
         c1.addView(connStatus);
+        connTest = pill("测试连接", false);
+        connTest.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lpConnTest = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpConnTest.topMargin = dp(10);
+        c1.addView(connTest, lpConnTest);
+        connTest.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                testConnection();
+            }
+        });
         ll.addView(c1);
 
         // ---- Card: 默认项目 ----
@@ -992,9 +1004,7 @@ public class MainActivity extends Activity {
         setContentView(sv);
         updateStatus();
 
-        if (prefs.token().length() > 8) {
-            loadProjects();
-        }
+        loadProjects(true);
     }
 
     private void showProjectChooser() {
@@ -1894,7 +1904,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void bindProjects(long selectId) {
+    private void bindProjects(long selectId, boolean silent) {
         if (spProjects == null) {
             return;
         }
@@ -1914,17 +1924,45 @@ public class MainActivity extends Activity {
         }
         String title = sel >= 0 && sel < titles.size() ? titles.get(sel) : String.valueOf(selectId);
         save(); // persist the resolved project title/id so the bubble panel shows the right name
-        setConn("✓ 连接成功 · 共 " + ids.size() + " 个项目（默认 " + title + "）", true);
-        toast("连接成功 · 共 " + ids.size() + " 个项目");
+        if (!silent) {
+            setConn("✓ 连接成功 · 共 " + ids.size() + " 个项目（默认 " + title + "）", true);
+        }
+        if (connTest != null) {
+            connTest.setVisibility(View.VISIBLE);
+        }
     }
 
-    private void loadProjects() {
+    /** 「测试连接」：重新拉一次项目列表，用 Toast 报结果。 */
+    private void testConnection() {
         if (prefs.server().isEmpty() || prefs.token().isEmpty()) {
-            setConn("请先填服务器地址和 API Token", false);
             toast("请先填服务器地址和 API Token");
             return;
         }
-        setConn("连接中…", null);
+        Api.listProjects(prefs.server(), prefs.token(), new Api.Cb<JSONArray>() {
+            @Override
+            public void ok(JSONArray arr) {
+                toast("✓ 连接成功 · 共 " + arr.length() + " 个项目");
+            }
+
+            @Override
+            public void fail(String err) {
+                String msg = err != null && err.startsWith("HTTP 401")
+                        ? "Token 无效或已过期（401）" : err;
+                toast("✗ 连接失败：" + msg);
+            }
+        });
+    }
+
+    private void loadProjects(final boolean silent) {
+        if (prefs.server().isEmpty() || prefs.token().isEmpty()) {
+            if (!silent) {
+                setConn("请先填服务器地址和 API Token", false);
+            }
+            return;
+        }
+        if (!silent) {
+            setConn("连接中…", null);
+        }
         Api.listProjects(prefs.server(), prefs.token(), new Api.Cb<JSONArray>() {
             @Override
             public void ok(JSONArray arr) {
@@ -1950,25 +1988,26 @@ public class MainActivity extends Activity {
                         public void ok(JSONObject o) {
                             ids.add(o.optLong("id", cur));
                             titles.add(o.optString("title", "ID " + cur));
-                            bindProjects(cur);
+                            bindProjects(cur, silent);
                         }
 
                         @Override
                         public void fail(String err) {
-                            bindProjects(cur);
+                            bindProjects(cur, silent);
                         }
                     });
                 } else {
-                    bindProjects(cur);
+                    bindProjects(cur, silent);
                 }
             }
 
             @Override
             public void fail(String err) {
-                String msg = err != null && err.startsWith("HTTP 401")
-                        ? "Token 无效或已过期（401）" : err;
-                setConn("✗ 连接失败：" + msg, false);
-                toast("连接失败：" + msg);
+                if (!silent) {
+                    String msg = err != null && err.startsWith("HTTP 401")
+                            ? "Token 无效或已过期（401）" : err;
+                    setConn("✗ 连接失败：" + msg, false);
+                }
             }
         });
     }
