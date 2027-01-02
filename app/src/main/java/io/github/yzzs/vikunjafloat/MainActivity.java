@@ -1550,7 +1550,7 @@ public class MainActivity extends Activity {
                 }
                 final long cur = prefs.projectId();
                 if (cur > 0 && !ids.contains(Long.valueOf(cur))) {
-                    // The list endpoint doesn't return every project (e.g. Inbox / 默认项目) —
+                    // The list endpoint doesn't return every project (e.g. Inbox) —
                     // fetch the configured default project by id so it can be selected/kept.
                     if (tvStatus != null) {
                         tvStatus.setText("项目列表里没有 ID " + cur + "，单独拉取…");
