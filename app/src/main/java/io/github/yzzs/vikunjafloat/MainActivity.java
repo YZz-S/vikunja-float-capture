@@ -977,7 +977,7 @@ public class MainActivity extends Activity {
 
         // ---- Card: 安全 ----
         LinearLayout c5 = card();
-        c5.addView(label("安全"));
+        c5.addView(label("安全与显示"));
         final boolean[] lockOn = {prefs.appLock()};
         TextView lockBtn = pill("启动指纹解锁：" + (lockOn[0] ? "开" : "关"), false);
         c5.addView(lockBtn, new LinearLayout.LayoutParams(
@@ -994,6 +994,20 @@ public class MainActivity extends Activity {
             }
         });
         c5.addView(text("开启后，冷启动 App 时需先验证系统指纹。", 11, col(R.color.text_tertiary), false));
+        final boolean[] showDoneOn = {prefs.showDone()};
+        TextView doneBtn = pill("显示已完成任务：" + (showDoneOn[0] ? "开" : "关"), false);
+        LinearLayout.LayoutParams lpDone = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpDone.topMargin = dp(10);
+        c5.addView(doneBtn, lpDone);
+        doneBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showDoneOn[0] = !showDoneOn[0];
+                prefs.setShowDone(showDoneOn[0]);
+                ((TextView) v).setText("显示已完成任务：" + (showDoneOn[0] ? "开" : "关"));
+                toast(showDoneOn[0] ? "列表将包含已完成任务（排在最后）" : "列表只显示未完成任务");
+            }
+        });
         ll.addView(c5);
 
         TextView ft = text("v" + versionName() + " · 改完点「← 返回待办」看列表", 11, col(R.color.text_tertiary), false);
@@ -1365,7 +1379,7 @@ public class MainActivity extends Activity {
             return;
         }
         taskSub.setText("加载中…");
-        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), new Api.Cb<JSONArray>() {
+        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), prefs.showDone(), new Api.Cb<JSONArray>() {
             @Override
             public void ok(JSONArray arr) {
                 if (taskRows != null) {
@@ -1386,10 +1400,23 @@ public class MainActivity extends Activity {
         taskRows.removeAllViews();
         int n = arr.length();
         List<Tree.Row> trs = Tree.order(arr);
+        List<Tree.Row> ordered = new ArrayList<>();
+        List<Tree.Row> doneRows = new ArrayList<>();
         for (int i = 0; i < trs.size(); i++) {
-            Tree.Row tr = trs.get(i);
+            Tree.Row r = trs.get(i);
+            if (r.t.optBoolean("done", false)) {
+                doneRows.add(r);
+            } else {
+                ordered.add(r);
+            }
+        }
+        ordered.addAll(doneRows);
+        int doneCount = doneRows.size();
+        for (int i = 0; i < ordered.size(); i++) {
+            Tree.Row tr = ordered.get(i);
             final JSONObject t = tr.t;
             final int depth = tr.depth;
+            final boolean isDone = t.optBoolean("done", false);
             final long id = t.optLong("id");
             String title = t.optString("title");
             String due = t.optString("due");
@@ -1402,7 +1429,8 @@ public class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(14 * depth), dp(10), 0, dp(10));
 
-            TextView check = text("○", 16, accent(), false);
+            TextView check = text(isDone ? "✓" : "○", 16,
+                    isDone ? col(R.color.text_tertiary) : accent(), false);
             check.setPadding(0, 0, dp(10), 0);
             check.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -1418,7 +1446,11 @@ public class MainActivity extends Activity {
             }
 
             TextView tv = text(title, depth > 0 ? 14 : 15,
-                    depth > 0 ? col(R.color.text_secondary) : col(R.color.text_primary), false);
+                    isDone ? col(R.color.text_tertiary)
+                            : (depth > 0 ? col(R.color.text_secondary) : col(R.color.text_primary)), false);
+            if (isDone) {
+                tv.setPaintFlags(tv.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            }
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1457,7 +1489,9 @@ public class MainActivity extends Activity {
             taskRows.addView(div, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
         }
-        taskSub.setText("未完成 " + n + " 条 · ↳ 为子任务 · 点一行看详情 · 点 ○ 标完成");
+        taskSub.setText("未完成 " + (n - doneCount) + " 条"
+                + (doneCount > 0 ? " · 已完成 " + doneCount + " 条" : "")
+                + " · ↳ 为子任务 · 点一行看详情 · 点 ○ 标完成");
     }
 
     private void markDone(long id, final View row) {

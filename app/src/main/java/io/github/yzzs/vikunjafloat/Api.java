@@ -217,6 +217,7 @@ final class Api {
         o.put("id", p.optLong("id"));
         o.put("title", p.optString("title"));
         o.put("project_id", p.optLong("project_id", 0));
+        o.put("done", p.optBoolean("done", false));
         String dueAt = p.optString("due_date", "");
         if (dueAt.startsWith("0001")) {
             dueAt = "";
@@ -399,8 +400,8 @@ final class Api {
     }
 
     /** Blocking variant, used by the background watcher (broadcast receiver thread). */
-    static JSONArray listTasksBlocking(String server, String token, long projectId) throws Exception {
-        String filter = "project_id = " + projectId + " && done = false";
+    static JSONArray listTasksBlocking(String server, String token, long projectId, boolean includeDone) throws Exception {
+        String filter = "project_id = " + projectId + (includeDone ? "" : " && done = false");
         String url = base(server) + "/api/v1/tasks?filter="
                 + URLEncoder.encode(filter, "UTF-8")
                 + "&per_page=50&sort_by=created&order_by=desc";
@@ -446,11 +447,11 @@ final class Api {
     }
 
     /** Unfinished tasks of a project (filter: project_id = X && done = false), newest first. */
-    static void listTasks(final String server, final String token, final long projectId, final Cb<JSONArray> cb) {
+    static void listTasks(final String server, final String token, final long projectId, final boolean includeDone, final Cb<JSONArray> cb) {
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    final JSONArray fout = listTasksBlocking(server, token, projectId);
+                    final JSONArray fout = listTasksBlocking(server, token, projectId, includeDone);
                     MAIN.post(new Runnable() {
                         public void run() {
                             cb.ok(fout);

@@ -31,6 +31,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
@@ -755,7 +756,7 @@ public class FloatService extends Service implements View.OnTouchListener {
         if (listRows != null) {
             listRows.removeAllViews();
         }
-        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), new Api.Cb<JSONArray>() {
+        Api.listTasks(prefs.server(), prefs.token(), prefs.projectId(), prefs.showDone(), new Api.Cb<JSONArray>() {
             public void ok(JSONArray arr) {
                 if (listPanel == null) {
                     return;
@@ -779,13 +780,26 @@ public class FloatService extends Service implements View.OnTouchListener {
         listRows.removeAllViews();
         int n = arr.length();
         List<Tree.Row> trs = Tree.order(arr);
+        List<Tree.Row> ordered = new ArrayList<>();
+        List<Tree.Row> doneRows = new ArrayList<>();
         for (int i = 0; i < trs.size(); i++) {
-            Tree.Row tr = trs.get(i);
+            Tree.Row r = trs.get(i);
+            if (r.t != null && r.t.optBoolean("done", false)) {
+                doneRows.add(r);
+            } else {
+                ordered.add(r);
+            }
+        }
+        ordered.addAll(doneRows);
+        int doneCount = doneRows.size();
+        for (int i = 0; i < ordered.size(); i++) {
+            Tree.Row tr = ordered.get(i);
             JSONObject t = tr.t;
             if (t == null) {
                 continue;
             }
             int depth = tr.depth;
+            final boolean isDone = t.optBoolean("done", false);
             final long id = t.optLong("id");
             String title = t.optString("title");
             String due = t.optString("due");
@@ -799,9 +813,9 @@ public class FloatService extends Service implements View.OnTouchListener {
             row.setPadding(dp(12 * depth), dp(6), 0, dp(6));
 
             TextView check = new TextView(this);
-            check.setText("○");
+            check.setText(isDone ? "✓" : "○");
             check.setTextSize(16);
-            check.setTextColor(Ui.accent(this));
+            check.setTextColor(isDone ? tcol(R.color.text_tertiary) : Ui.accent(this));
             check.setPadding(0, 0, dp(10), 0);
             check.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -821,7 +835,11 @@ public class FloatService extends Service implements View.OnTouchListener {
             TextView tv = new TextView(this);
             tv.setText(title);
             tv.setTextSize(depth > 0 ? 13 : 14);
-            tv.setTextColor(depth > 0 ? tcol(R.color.text_secondary) : tcol(R.color.text_primary));
+            tv.setTextColor(isDone ? tcol(R.color.text_tertiary)
+                    : (depth > 0 ? tcol(R.color.text_secondary) : tcol(R.color.text_primary)));
+            if (isDone) {
+                tv.setPaintFlags(tv.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+            }
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -877,7 +895,9 @@ public class FloatService extends Service implements View.OnTouchListener {
             div.setBackgroundColor(tcol(R.color.divider));
             listRows.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         }
-        listSub.setText("未完成 " + n + " 条 · ↳ 子任务 · 点一行看详情 · ○ 完成");
+        listSub.setText("未完成 " + (n - doneCount) + " 条"
+                + (doneCount > 0 ? " · 已完成 " + doneCount : "")
+                + " · ↳ 子任务 · 点一行看详情 · ○ 完成");
     }
 
     private void openTaskDetail(long taskId) {

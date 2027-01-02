@@ -99,6 +99,14 @@ final class Prefs {
         sp.edit().putBoolean("appLock", v).apply();
     }
 
+    boolean showDone() {
+        return sp.getBoolean("showDone", false);
+    }
+
+    void setShowDone(boolean v) {
+        sp.edit().putBoolean("showDone", v).apply();
+    }
+
     boolean watcher() {
         return sp.getBoolean("watcher", true);
     }
