@@ -211,6 +211,72 @@ final class Api {
         }).start();
     }
 
+    /** Map one raw Vikunja task to the compact shape the app uses. */
+    private static JSONObject normalizeTask(JSONObject p) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("id", p.optLong("id"));
+        o.put("title", p.optString("title"));
+        o.put("project_id", p.optLong("project_id", 0));
+        String dueAt = p.optString("due_date", "");
+        if (dueAt.startsWith("0001")) {
+            dueAt = "";
+        }
+        o.put("due_at", dueAt);
+        String due = dueAt;
+        if (due.length() >= 10) {
+            due = due.substring(0, 10);
+        }
+        o.put("due", due);
+        o.put("priority", p.optInt("priority", 0));
+        String remAt = "";
+        boolean hasRem = false;
+        int remOff = 0;
+        JSONArray rems = p.optJSONArray("reminders");
+        if (rems != null && rems.length() > 0) {
+            JSONObject r0 = rems.optJSONObject(0);
+            if (r0 != null) {
+                remAt = r0.optString("reminder", "");
+                hasRem = true;
+                remOff = r0.optInt("relative_period", 0);
+            }
+        }
+        o.put("reminder_at", remAt);
+        o.put("has_rem", hasRem);
+        o.put("rem_off", remOff);
+        o.put("repeat_after", p.optLong("repeat_after", 0));
+        o.put("repeat_mode", p.optInt("repeat_mode", 0));
+        JSONObject rel = p.optJSONObject("related_tasks");
+        int subTotal = 0;
+        int subDone = 0;
+        long parentId = 0;
+        String parentTitle = "";
+        if (rel != null) {
+            JSONArray subs = rel.optJSONArray("subtask");
+            if (subs != null) {
+                subTotal = subs.length();
+                for (int i = 0; i < subs.length(); i++) {
+                    JSONObject s = subs.optJSONObject(i);
+                    if (s != null && s.optBoolean("done", false)) {
+                        subDone++;
+                    }
+                }
+            }
+            JSONArray pars = rel.optJSONArray("parenttask");
+            if (pars != null && pars.length() > 0) {
+                JSONObject p0 = pars.optJSONObject(0);
+                if (p0 != null) {
+                    parentId = p0.optLong("id", 0);
+                    parentTitle = p0.optString("title", "");
+                }
+            }
+        }
+        o.put("sub_total", subTotal);
+        o.put("sub_done", subDone);
+        o.put("parent_id", parentId);
+        o.put("parent_title", parentTitle);
+        return o;
+    }
+
     /** Map raw Vikunja tasks to the compact shape the app uses. */
     private static JSONArray normalizeTasks(JSONArray arr) throws Exception {
         JSONArray out = new JSONArray();
@@ -219,38 +285,115 @@ final class Api {
             if (p == null) {
                 continue;
             }
-            JSONObject o = new JSONObject();
-            o.put("id", p.optLong("id"));
-            o.put("title", p.optString("title"));
-            String dueAt = p.optString("due_date", "");
-            if (dueAt.startsWith("0001")) {
-                dueAt = "";
-            }
-            o.put("due_at", dueAt);
-            String due = dueAt;
-            if (due.length() >= 10) {
-                due = due.substring(0, 10);
-            }
-            o.put("due", due);
-            o.put("priority", p.optInt("priority", 0));
-            String remAt = "";
-            boolean hasRem = false;
-            int remOff = 0;
-            JSONArray rems = p.optJSONArray("reminders");
-            if (rems != null && rems.length() > 0) {
-                JSONObject r0 = rems.optJSONObject(0);
-                if (r0 != null) {
-                    remAt = r0.optString("reminder", "");
-                    hasRem = true;
-                    remOff = r0.optInt("relative_period", 0);
+            out.put(normalizeTask(p));
+        }
+        return out;
+    }
+
+    /** GET one task, normalized. */
+    static void getTask(final String server, final String token, final long taskId, final Cb<JSONObject> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String[] r = call("GET", base(server) + "/api/v1/tasks/" + taskId, token, null);
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        final JSONObject o = normalizeTask(new JSONObject(r[1]));
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(o);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
                 }
             }
-            o.put("reminder_at", remAt);
-            o.put("has_rem", hasRem);
-            o.put("rem_off", remOff);
-            o.put("repeat_after", p.optLong("repeat_after", 0));
-            o.put("repeat_mode", p.optInt("repeat_mode", 0));
-            out.put(o);
+        }).start();
+    }
+
+    /** Subtasks of a task: GET /tasks/{id} → related_tasks.subtask → [{id,title,done}]. */
+    static void getSubtasks(final String server, final String token, final long taskId, final Cb<JSONArray> cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    String[] r = call("GET", base(server) + "/api/v1/tasks/" + taskId, token, null);
+                    int code = Integer.parseInt(r[0]);
+                    if (code == 200) {
+                        JSONObject raw = new JSONObject(r[1]);
+                        JSONObject rel = raw.optJSONObject("related_tasks");
+                        JSONArray subs = rel == null ? null : rel.optJSONArray("subtask");
+                        JSONArray out = new JSONArray();
+                        if (subs != null) {
+                            for (int i = 0; i < subs.length(); i++) {
+                                JSONObject sb = subs.optJSONObject(i);
+                                if (sb == null) {
+                                    continue;
+                                }
+                                JSONObject o = new JSONObject();
+                                o.put("id", sb.optLong("id"));
+                                o.put("title", sb.optString("title"));
+                                o.put("done", sb.optBoolean("done", false));
+                                out.put(o);
+                            }
+                        }
+                        final JSONArray fout = out;
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.ok(fout);
+                            }
+                        });
+                    } else {
+                        final String err = "HTTP " + code + " " + abbrev(r[1]);
+                        MAIN.post(new Runnable() {
+                            public void run() {
+                                cb.fail(err);
+                            }
+                        });
+                    }
+                } catch (final Exception e) {
+                    MAIN.post(new Runnable() {
+                        public void run() {
+                            cb.fail(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** Blocking: unfinished tasks across ALL projects with a due date in [-72h, +14d]. */
+    static JSONArray listUpcomingBlocking(String server, String token) throws Exception {
+        JSONArray out = new JSONArray();
+        String filter = "done = false && due_date > now-72h && due_date < now+14d";
+        String enc = URLEncoder.encode(filter, "UTF-8");
+        for (int page = 1; page <= 5; page++) {
+            String url = base(server) + "/api/v1/tasks?filter=" + enc
+                    + "&per_page=50&page=" + page + "&sort_by=due_date&order_by=asc";
+            String[] r = call("GET", url, token, null);
+            int code = Integer.parseInt(r[0]);
+            if (code != 200) {
+                throw new IllegalStateException("HTTP " + code + " " + abbrev(r[1]));
+            }
+            JSONArray arr = new JSONArray(r[1]);
+            JSONArray norm = normalizeTasks(arr);
+            for (int i = 0; i < norm.length(); i++) {
+                out.put(norm.get(i));
+            }
+            if (arr.length() < 50) {
+                break;
+            }
         }
         return out;
     }

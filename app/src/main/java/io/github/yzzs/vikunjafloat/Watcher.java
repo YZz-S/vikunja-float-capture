@@ -25,6 +25,7 @@ final class Watcher {
     static final String ACTION_CHECK = "io.github.yzzs.vikunjafloat.CHECK";
     private static final long INTERVAL_MS = 15 * 60 * 1000L;
     private static final long REMINDER_TIMEOUT_MS = 30 * 60 * 1000L;
+    private static final long REMINDER_WINDOW_MS = 60 * 60 * 1000L;
     private static final long TEST_TIMEOUT_MS = 2 * 60 * 1000L;
     private static final String CH_REMIND = "reminders";
     static final String CH_REMIND_ID = CH_REMIND;
@@ -70,7 +71,7 @@ final class Watcher {
         }
         JSONArray tasks;
         try {
-            tasks = Api.listTasksBlocking(p.server(), p.token(), p.projectId());
+            tasks = Api.listUpcomingBlocking(p.server(), p.token());
         } catch (Exception e) {
             return;
         }
@@ -137,7 +138,7 @@ final class Watcher {
             if (t0 <= 0) {
                 continue;
             }
-            if (nowMs >= t0 && nowMs < t0 + 20 * 60 * 1000L) {
+            if (nowMs >= t0 && nowMs < t0 + REMINDER_WINDOW_MS) {
                 String key = id + "@" + remAt;
                 if (!notified.contains(key)) {
                     String title = t.optString("title");

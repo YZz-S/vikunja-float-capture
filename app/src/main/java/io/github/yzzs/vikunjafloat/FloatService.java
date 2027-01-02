@@ -32,6 +32,7 @@ import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
@@ -777,20 +778,25 @@ public class FloatService extends Service implements View.OnTouchListener {
         }
         listRows.removeAllViews();
         int n = arr.length();
-        for (int i = 0; i < n; i++) {
-            JSONObject t = arr.optJSONObject(i);
+        List<Tree.Row> trs = Tree.order(arr);
+        for (int i = 0; i < trs.size(); i++) {
+            Tree.Row tr = trs.get(i);
+            JSONObject t = tr.t;
             if (t == null) {
                 continue;
             }
+            int depth = tr.depth;
             final long id = t.optLong("id");
             String title = t.optString("title");
             String due = t.optString("due");
             int pri = t.optInt("priority", 0);
+            int subTotal = t.optInt("sub_total", 0);
+            int subDone = t.optInt("sub_done", 0);
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(6), 0, dp(6));
+            row.setPadding(dp(12 * depth), dp(6), 0, dp(6));
 
             TextView check = new TextView(this);
             check.setText("○");
@@ -804,14 +810,31 @@ public class FloatService extends Service implements View.OnTouchListener {
             });
             row.addView(check);
 
+            if (depth > 0) {
+                TextView br = new TextView(this);
+                br.setText("↳ ");
+                br.setTextSize(12);
+                br.setTextColor(tcol(R.color.text_tertiary));
+                row.addView(br);
+            }
+
             TextView tv = new TextView(this);
             tv.setText(title);
-            tv.setTextSize(14);
-            tv.setTextColor(tcol(R.color.text_primary));
+            tv.setTextSize(depth > 0 ? 13 : 14);
+            tv.setTextColor(depth > 0 ? tcol(R.color.text_secondary) : tcol(R.color.text_primary));
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             row.addView(tv);
+
+            if (subTotal > 0) {
+                TextView badge = new TextView(this);
+                badge.setText((subDone > 0 ? subDone + "/" : "") + subTotal + " 子");
+                badge.setTextSize(10);
+                badge.setTextColor(Ui.accent(this));
+                badge.setPadding(dp(4), 0, dp(4), 0);
+                row.addView(badge);
+            }
 
             TextView subAdd = new TextView(this);
             subAdd.setText("＋子");
@@ -844,12 +867,28 @@ public class FloatService extends Service implements View.OnTouchListener {
                 meta.setPadding(dp(8), 0, 0, 0);
                 row.addView(meta);
             }
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    openTaskDetail(id);
+                }
+            });
             listRows.addView(row);
             View div = new View(this);
             div.setBackgroundColor(tcol(R.color.divider));
             listRows.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
         }
-        listSub.setText("未完成 " + n + " 条 · 点 ○ 完成 · ＋子 加子任务");
+        listSub.setText("未完成 " + n + " 条 · ↳ 子任务 · 点一行看详情 · ○ 完成");
+    }
+
+    private void openTaskDetail(long taskId) {
+        try {
+            hideListPanel();
+            Intent i = new Intent(FloatService.this, MainActivity.class);
+            i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            i.putExtra("openTask", taskId);
+            startActivity(i);
+        } catch (Exception ignored) {
+        }
     }
 
     private void markDone(final long id, final View rowView) {
@@ -860,7 +899,7 @@ public class FloatService extends Service implements View.OnTouchListener {
                         listRows.removeView(rowView);
                     } catch (Exception ignored) {
                     }
-                    listSub.setText("未完成 " + listRows.getChildCount() + " 条 · 点 ○ 完成 · ＋子 加子任务");
+                    listSub.setText("未完成 " + listRows.getChildCount() + " 条 · 点一行看详情 · ○ 完成 · ＋子 子任务");
                 }
                 Toast.makeText(FloatService.this, "已完成 ✓", Toast.LENGTH_SHORT).show();
             }

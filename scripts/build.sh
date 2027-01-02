@@ -26,7 +26,7 @@ echo "== aapt2 link =="
   "$OUT/res.zip" \
   --java "$OUT/gen" \
   --min-sdk-version 26 --target-sdk-version 36 \
-  --version-code "${VERSION_CODE:-20}" --version-name "${VERSION_NAME:-1.20}" \
+  --version-code "${VERSION_CODE:-100}" --version-name "${VERSION_NAME:-1.0.0}" \
   --auto-add-overlay
 
 echo "== javac =="
